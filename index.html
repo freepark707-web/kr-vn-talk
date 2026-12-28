@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.3.0" />
 </head>
 <body>
   <!-- ================= 0. 카톡·잘로 인앱 브라우저 탈출 배너 (일반 브라우저에선 숨김) ================= -->
@@ -73,6 +73,10 @@
       </div>
       <div id="level-chips" class="level-chips" role="radiogroup" aria-label="레벨"></div>
       <p id="level-desc" class="level-desc"></p>
+      <div class="speed-row">
+        <span class="speed-label">🔊 속도 · Tốc độ</span>
+        <div id="speed-chips" class="speed-chips" role="radiogroup" aria-label="말하기 속도"></div>
+      </div>
     </section>
 
     <div class="home-hero">
@@ -138,8 +142,9 @@
         <div class="teacher-card-head">
           <span id="call-teacher-name" class="teacher-name">Cô Jiyeon · 지연 선생님</span>
           <div class="audio-btns">
-            <button id="btn-listen" type="button" class="mini-audio-btn">🔊 Nghe <small>듣기</small></button>
-            <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 Chậm <small>천천히</small></button>
+            <select id="call-speed-select" class="mini-speed-select" aria-label="말하기 속도 선택" title="말하기 속도 조절 · Tốc độ nói"></select>
+            <button id="btn-listen" type="button" class="mini-audio-btn">🔊 <small>듣기</small></button>
+            <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 <small>천천히</small></button>
           </div>
         </div>
         <div id="t-ko" class="t-ko">안녕하세요!</div>
@@ -241,6 +246,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=2.2.0"></script>
+  <script type="module" src="./src/main.js?v=2.3.0"></script>
 </body>
 </html>

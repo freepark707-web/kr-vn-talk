@@ -38,6 +38,7 @@ export const APP_CONFIG = {
         inputPlaceholder: "한국어로 입력해 보세요 (예: 안녕하세요)",
         micIdleLabel: "Nhấn để nói tiếng Hàn · 눌러서 말하기",
         levelStorageKey: "kr_vn_talk_level_v1",
+        speedStorageKey: "kr_vn_talk_speed_v1",
         memoryStorageKey: "kr_vn_talk_memory_v1",
         teacher: {
           nameKo: "지연 선생님",
@@ -82,6 +83,7 @@ export const APP_CONFIG = {
         inputPlaceholder: "베트남어로 입력해 보세요 (예: Xin chào cô)",
         micIdleLabel: "눌러서 베트남어 말하기 · Nhấn để nói tiếng Việt",
         levelStorageKey: "kr_vn_talk_level_ko_to_vi_v1",
+        speedStorageKey: "kr_vn_talk_speed_ko_to_vi_v1",
         memoryStorageKey: "kr_vn_talk_memory_ko_to_vi_v1",
         teacher: {
           nameKo: "린 선생님",
@@ -207,19 +209,29 @@ export const APP_CONFIG = {
     temperature: 0.65,
   },
 
-  // 브라우저 내장 무료 TTS (kr-vn-tutor/app.js 로직 복사·양방향화)
+  // 브라우저 내장 무료 TTS (kr-vn-tutor/app.js 로직 복사·양방향화 + 사용자 속도 직접 지정)
   tts: {
     lang: "ko-KR",
     normalRate: 0.92,
     slowMultiplier: 0.78,
-    minSlowRate: 0.60,
+    minSlowRate: 0.48,
     iosRateFactor: 0.92,
-    minIosRate: 0.55,
+    minIosRate: 0.48,
     pitch: 1.0,
     volume: 1.0,
     maxChunkLen: 170,
     androidPostCancelDelayMs: 40,
     utterTimeoutMs: 12000,
+    defaultSpeedId: "auto",
+    speedOptions: [
+      { id: "auto", rate: null, label: "자동" },
+      { id: "0.6", rate: 0.6, label: "0.6x" },
+      { id: "0.7", rate: 0.7, label: "0.7x" },
+      { id: "0.8", rate: 0.8, label: "0.8x" },
+      { id: "0.9", rate: 0.9, label: "0.9x" },
+      { id: "1.0", rate: 1.0, label: "1.0x" },
+      { id: "1.2", rate: 1.2, label: "1.2x" },
+    ],
     preferredVoices: ["sunhi", "injoon", "yuna", "sora", "google"],
     preferredVoicesVi: ["google", "an", "hanoi", "north", "linh"],
   },

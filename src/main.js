@@ -45,6 +45,7 @@ const appState = {
   topics: [],
   activeTopic: null,
   activeLevelId: APP_CONFIG.levels.defaultId,
+  activeSpeedId: APP_CONFIG.tts.defaultSpeedId || "auto",
   memoryProfile: loadMemoryProfile(APP_CONFIG.directions.defaultId),
   teacherState: "idle",
   showTrans: APP_CONFIG.ui.showTranslationDefault,
@@ -104,6 +105,41 @@ function saveLevelId(levelId, dirId = appState.directionId) {
   const dirCfg = getDirectionConfig(dirId);
   try {
     localStorage.setItem(dirCfg.levelStorageKey, levelId);
+  } catch (_e) { /* ignore */ }
+}
+
+function getSpeedOption(speedId = appState.activeSpeedId) {
+  const opts = (APP_CONFIG.tts && APP_CONFIG.tts.speedOptions) || [];
+  return (
+    opts.find((o) => o.id === speedId) ||
+    opts.find((o) => o.id === (APP_CONFIG.tts.defaultSpeedId || "auto")) ||
+    { id: "auto", rate: null, label: "자동" }
+  );
+}
+
+function getEffectiveTtsRate() {
+  const opt = getSpeedOption(appState.activeSpeedId);
+  if (opt && typeof opt.rate === "number" && Number.isFinite(opt.rate) && opt.rate > 0) {
+    return opt.rate;
+  }
+  const level = getLevelConfig();
+  return level ? Number(level.ttsRate) : APP_CONFIG.tts.normalRate;
+}
+
+function loadSavedSpeedId(dirId = appState.directionId) {
+  const dirCfg = getDirectionConfig(dirId);
+  const opts = (APP_CONFIG.tts && APP_CONFIG.tts.speedOptions) || [];
+  try {
+    const saved = localStorage.getItem(dirCfg.speedStorageKey);
+    if (saved && opts.some((o) => o.id === saved)) return saved;
+  } catch (_e) { /* ignore */ }
+  return APP_CONFIG.tts.defaultSpeedId || "auto";
+}
+
+function saveSpeedId(speedId, dirId = appState.directionId) {
+  const dirCfg = getDirectionConfig(dirId);
+  try {
+    localStorage.setItem(dirCfg.speedStorageKey, speedId);
   } catch (_e) { /* ignore */ }
 }
 
@@ -263,7 +299,9 @@ function renderLevelUi() {
     $("home-brand-sub").textContent = `${dirCfg.brandSubPrefix} · ${level.labelKo} (${level.labelVi})`;
   }
   if ($("level-current-pill")) {
-    $("level-current-pill").textContent = `${level.labelKo} · ${Number(level.ttsRate).toFixed(1)}x`;
+    const effRate = getEffectiveTtsRate();
+    const isCustom = appState.activeSpeedId !== "auto";
+    $("level-current-pill").textContent = `${level.labelKo} · ${effRate.toFixed(1)}x${isCustom ? " (지정)" : ""}`;
   }
   if ($("level-desc")) {
     $("level-desc").innerHTML =
@@ -314,6 +352,85 @@ function buildLevelControls() {
   }
 }
 
+function buildSpeedControls() {
+  const opts = (APP_CONFIG.tts && APP_CONFIG.tts.speedOptions) || [];
+  const chipsWrap = $("speed-chips");
+  if (chipsWrap) {
+    chipsWrap.innerHTML = "";
+    opts.forEach((opt) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "speed-chip";
+      btn.role = "radio";
+      btn.dataset.speedId = opt.id;
+      btn.textContent = opt.label;
+      btn.addEventListener("click", () => applySpeed(opt.id, false));
+      chipsWrap.appendChild(btn);
+    });
+  }
+
+  const sel = $("call-speed-select");
+  if (sel) {
+    sel.innerHTML = "";
+    opts.forEach((opt) => {
+      const el = document.createElement("option");
+      el.value = opt.id;
+      el.textContent = opt.id === "auto" ? "자동" : opt.label;
+      sel.appendChild(el);
+    });
+  }
+}
+
+function renderSpeedUi() {
+  const opt = getSpeedOption(appState.activeSpeedId);
+  const effRate = getEffectiveTtsRate();
+
+  const chipsWrap = $("speed-chips");
+  if (chipsWrap) {
+    chipsWrap.querySelectorAll(".speed-chip").forEach((el) => {
+      const active = el.dataset.speedId === opt.id;
+      el.classList.toggle("is-active", active);
+      el.setAttribute("aria-checked", String(active));
+    });
+  }
+
+  const sel = $("call-speed-select");
+  if (sel) {
+    const autoOpt = sel.querySelector('option[value="auto"]');
+    if (autoOpt) {
+      const lv = getLevelConfig();
+      const lvRate = lv ? Number(lv.ttsRate).toFixed(1) : Number(APP_CONFIG.tts.normalRate).toFixed(1);
+      autoOpt.textContent = `자동(${lvRate}x)`;
+    }
+    if (sel.value !== opt.id) sel.value = opt.id;
+  }
+
+  const pill = $("level-current-pill");
+  const level = getLevelConfig();
+  if (pill && level) {
+    const isCustom = opt.id !== "auto";
+    pill.textContent = `${level.labelKo} · ${effRate.toFixed(1)}x${isCustom ? " (지정)" : ""}`;
+  }
+}
+
+function applySpeed(speedId, fromCallCard = false) {
+  const opt = getSpeedOption(speedId);
+  appState.activeSpeedId = opt.id;
+  saveSpeedId(opt.id, appState.directionId);
+  renderSpeedUi();
+
+  const inCall = !$("call-screen").classList.contains("hidden");
+  if (inCall && fromCallCard) {
+    const effRate = getEffectiveTtsRate().toFixed(1);
+    const labelStr = opt.id === "auto" ? `자동(${effRate}x)` : `${effRate}x`;
+    showNotice(
+      `Đã đổi tốc độ nói: ${labelStr}`,
+      `말하기 속도를 ${labelStr}로 설정했어요 (바로 적용됩니다)`,
+      "info"
+    );
+  }
+}
+
 function applyLevel(levelId, fromCallHeader = false) {
   const level = getLevelConfig(levelId);
   if (!level) return;
@@ -325,6 +442,7 @@ function applyLevel(levelId, fromCallHeader = false) {
 
   saveLevelId(level.id, appState.directionId);
   renderLevelUi();
+  renderSpeedUi();
   syncTransToggleButton();
 
   const inCall = !$("call-screen").classList.contains("hidden");
@@ -332,9 +450,10 @@ function applyLevel(levelId, fromCallHeader = false) {
     const latest = getLatestTeacherMessage();
     if (latest) renderLatestTeacherCard(latest);
     if (fromCallHeader) {
+      const eff = getEffectiveTtsRate().toFixed(1);
       showNotice(
-        `Đã đổi sang ${level.labelVi} (${Number(level.ttsRate).toFixed(1)}x)`,
-        `${level.labelKo} 레벨로 변경했어요 (속도 ${Number(level.ttsRate).toFixed(1)}x · 다음 대답부터 적용)`,
+        `Đã đổi sang ${level.labelVi} (${eff}x)`,
+        `${level.labelKo} 레벨로 변경했어요 (속도 ${eff}x · 다음 대답부터 적용)`,
         "info"
       );
     }
@@ -348,9 +467,11 @@ function applyDirection(dirId) {
   appState.voiceFallbackNotified = false;
   saveDirectionId(dirId);
 
-  // 방향별 독립 학습 메모리 & 독립 레벨 복원
+  // 방향별 독립 학습 메모리 · 독립 레벨 · 독립 속도 복원
   appState.memoryProfile = loadMemoryProfile(dirId);
+  appState.activeSpeedId = loadSavedSpeedId(dirId);
   applyLevel(loadSavedLevelId(dirId), false);
+  renderSpeedUi();
   updateReviewBadge();
   renderDirectionUi();
 }
@@ -655,11 +776,10 @@ async function speakTeacherText(text, slow = false) {
     recognizer.abort();
   }
   const dirCfg = getDirectionConfig();
-  const level = getLevelConfig();
   const result = await speakText(text, {
     lang: dirCfg.targetLang,
     slow,
-    baseRate: level ? level.ttsRate : APP_CONFIG.tts.normalRate,
+    baseRate: getEffectiveTtsRate(),
     onStart: () => setTeacherState("speaking"),
     onEnd: () => {
       appState.lastTtsEndAt = Date.now();
@@ -928,6 +1048,12 @@ function bindEvents() {
     applyLevel(e.target.value, true);
   });
 
+  if ($("call-speed-select")) {
+    $("call-speed-select").addEventListener("change", (e) => {
+      applySpeed(e.target.value, true);
+    });
+  }
+
   $("btn-mic").addEventListener("click", () => {
     if (appState.busy) return;
     if (appState.pendingMicStartTimer) {
@@ -1067,6 +1193,7 @@ async function init() {
   bindFirstGestureUnlock();
   preloadAvatars();
   buildLevelControls();
+  buildSpeedControls();
   initRecognizer();
   bindEvents();
 
