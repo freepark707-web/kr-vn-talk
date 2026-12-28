@@ -220,7 +220,7 @@ export const APP_CONFIG = {
     pitch: 1.0,
     volume: 1.0,
     maxChunkLen: 170,
-    androidPostCancelDelayMs: 40,
+    androidPostCancelDelayMs: 120,
     utterTimeoutMs: 12000,
     defaultSpeedId: "auto",
     speedOptions: [
@@ -236,18 +236,15 @@ export const APP_CONFIG = {
     preferredVoicesVi: ["google", "an", "hanoi", "north", "linh"],
   },
 
-  // 브라우저 내장 무료 STT (녹음·저장 0%, iOS Safari + Android Chrome 모바일 안정화 조절값)
+  // 브라우저 내장 무료 STT (녹음·저장 0%, iOS Safari + Galaxy Chrome/Samsung 동기 제스처 보장)
   stt: {
     lang: "ko-KR",
     maxAlternatives: 1,
     listenTimeoutMs: 12000,
     minUtteranceChars: 1,
-    postTtsDelayMs: 240,
     finalCommitDelayMs: 650,
-    silenceAutoStopMs: 2000,
-    iosStartWatchdogMs: 1600,
-    androidRetryWindowMs: 5500,
-    maxSilentRetries: 2,
+    silenceAutoStopMs: 2200,
+    startWatchdogMs: 2200,
   },
 
   // 하위 호환 기본 선생님 참조

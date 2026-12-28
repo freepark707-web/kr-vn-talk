@@ -1,8 +1,9 @@
 // ============================================================================
 // 🔊 src/tts.js — 브라우저 내장 무료 양방향 TTS (한국어 ko-KR / 베트남어 vi-VN)
-// ★ freepark707-web/kr-vn-tutor/app.js (L595~603, L661~730, L793~842)의
-//   검증된 TTS 로직을 복사·발췌하여 양방향(ko-KR / vi-VN)으로 지원합니다.
-//   (외부 유료 TTS API 0% — 100% 브라우저 SpeechSynthesis 무료 사용)
+// ★ iPhone Safari + Samsung Galaxy Chrome/Samsung Internet 무음 버그 수정:
+//   - pointerdown 빈 발화 제거 (첫 클릭 시 speak()와 충돌해 소리 삼키는 버그 원인 제거)
+//   - 대기 중일 때는 cancel() 생략 + 0ms 동기 speak()로 모바일 사용자 제스처 100% 보존
+//   - speechSynthesis.resume() 호출로 Chrome/Android 일시정지 먹통 해제
 // ============================================================================
 
 import { APP_CONFIG } from "../config/app_config.js";
@@ -12,7 +13,6 @@ const IS_IOS =
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
-let speechSynthUnlocked = false;
 let speakToken = 0;
 let pendingDone = null;
 
@@ -30,19 +30,18 @@ export function getTtsRate(slow = false, baseRate = null) {
     : base;
 }
 
+// 보이스 목록만 안전하게 미리 워밍업 (빈 발화를 speak()하지 않아 첫 클릭 TTS와 충돌 0%)
 export function unlockSpeechSynthesis() {
-  if (speechSynthUnlocked || !("speechSynthesis" in window)) return;
-  speechSynthUnlocked = true;
+  if (!isTtsSupported()) return;
   try {
-    const silent = new SpeechSynthesisUtterance("");
-    silent.volume = 0;
-    window.speechSynthesis.speak(silent);
+    window.speechSynthesis.getVoices();
   } catch (_e) {
     /* ignore */
   }
 }
 
 export function bindFirstGestureUnlock() {
+  unlockSpeechSynthesis();
   const onFirstGesture = () => {
     unlockSpeechSynthesis();
     document.removeEventListener("touchstart", onFirstGesture, true);
@@ -52,9 +51,9 @@ export function bindFirstGestureUnlock() {
   document.addEventListener("pointerdown", onFirstGesture, { capture: true, passive: true });
 }
 
-// kr-vn-tutor/app.js L696~711 발췌 (한국어 / 베트남어 북부 하노이 우선 보이스 선택)
+// kr-vn-tutor/app.js 발췌 (한국어 / 베트남어 북부 하노이 우선 보이스 선택)
 export function pickBestVoice(lang = "ko-KR") {
-  if (!("speechSynthesis" in window)) return null;
+  if (!isTtsSupported()) return null;
   const voices = window.speechSynthesis.getVoices() || [];
   const isVi = String(lang || "").toLowerCase().startsWith("vi");
   const prefix = isVi ? "vi" : "ko";
@@ -66,11 +65,13 @@ export function pickBestVoice(lang = "ko-KR") {
     (v.lang || "").toLowerCase().startsWith(prefix)
   );
   if (!matching.length) return null;
+  // 로컬 보이스 우선 선호 (모바일 오프라인·지연 시 무음 방지)
   for (const kw of preferred) {
     const hit = matching.find((v) => (v.name || "").toLowerCase().includes(kw));
     if (hit) return hit;
   }
-  return matching[0];
+  const localFirst = matching.find((v) => v.localService);
+  return localFirst || matching[0];
 }
 
 export function pickBestKoreanVoice() {
@@ -134,7 +135,7 @@ export function stopKoreanSpeech() {
   stopSpeech();
 }
 
-function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
+function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore) {
   return new Promise((resolve) => {
     if (!chunk || !isTtsSupported() || myToken !== speakToken) {
       resolve(false);
@@ -151,14 +152,6 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
     pendingDone = done;
     const timer = setTimeout(() => done(false), APP_CONFIG.tts.utterTimeoutMs);
 
-    try {
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
-        window.speechSynthesis.cancel();
-      }
-    } catch (_e) {
-      /* ignore */
-    }
-
     let utter;
     try {
       utter = new SpeechSynthesisUtterance(chunk);
@@ -168,7 +161,7 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
         try {
           utter.voice = best;
         } catch (_vErr) {
-          /* ignore incompatible voice object */
+          /* ignore */
         }
       }
       utter.rate = getTtsRate(slow, baseRate);
@@ -187,16 +180,20 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
         return;
       }
       try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
         window.speechSynthesis.speak(utter);
       } catch (_e) {
         done(false);
       }
     };
 
-    if (IS_IOS) {
-      doSpeak();
+    // ★ 기존 재생을 막 중단한 Android에서만 120ms 대기, 그 외엔 0ms 동기 호출(제스처 보존!)
+    if (!IS_IOS && hadActiveBefore) {
+      setTimeout(doSpeak, APP_CONFIG.tts.androidPostCancelDelayMs || 120);
     } else {
-      setTimeout(doSpeak, APP_CONFIG.tts.androidPostCancelDelayMs);
+      doSpeak();
     }
   });
 }
@@ -205,6 +202,10 @@ export async function speakText(
   text,
   { lang = "ko-KR", slow = false, baseRate = null, onStart, onEnd } = {}
 ) {
+  const hadActive =
+    isTtsSupported() &&
+    Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+
   stopSpeech();
   const chunks = splitTtsChunks(text);
   if (!chunks.length || !isTtsSupported()) {
@@ -212,18 +213,17 @@ export async function speakText(
     return { ok: false, fallbackVoice: false };
   }
 
-  unlockSpeechSynthesis();
   const myToken = speakToken;
   const fallbackVoice = !hasVoiceForLang(lang);
   if (typeof onStart === "function") onStart();
 
   let ok = true;
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i += 1) {
     if (myToken !== speakToken) {
       ok = false;
       break;
     }
-    const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken);
+    const res = await speakSingleChunk(chunks[i], lang, slow, baseRate, myToken, i === 0 && hadActive);
     if (!res) {
       ok = false;
       break;

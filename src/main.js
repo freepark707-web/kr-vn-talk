@@ -1033,9 +1033,15 @@ async function handleUserUtterance(spokenText) {
 
 function initRecognizer() {
   recognizer = createKoreanRecognizer({
+    onConnecting: () => {
+      renderUserEcho("마이크 켜는 중... · Đang mở micro...", true);
+    },
     onStart: () => {
       setTeacherState("listening");
-      renderUserEcho("...", true);
+      renderUserEcho("마이크 켜짐 — 지금 말씀하세요! · Hãy nói ngay!", true);
+    },
+    onSpeechDetected: () => {
+      renderUserEcho("목소리 인식 중... · Đang nghe giọng bạn...", true);
     },
     onInterim: (text) => {
       if (text) appState.consecutiveSttFails = 0;
@@ -1047,13 +1053,14 @@ function initRecognizer() {
     },
     onError: (code) => {
       if (appState.teacherState === "listening") setTeacherState("idle");
+      renderUserEcho("");
       if (code === "not-allowed" || code === "service-not-allowed") {
         $("text-input-bar").classList.remove("hidden");
         showNotice(
           "Vui lòng cho phép quyền micro (hoặc dùng micro 🎤 trên bàn phím ⌨️).",
           isIosDevice()
             ? "아이폰 [설정 → Safari → 마이크 허용]과 [키보드 받아쓰기]를 켜거나, 아래 입력창의 키보드 🎤 버튼으로 말하세요."
-            : "마이크 권한이 거부되었습니다. 허용하거나 아래 입력창의 키보드 🎤 버튼으로 말하세요.",
+            : "마이크 권한이 거부되었습니다. 브라우저 설정에서 허용하거나 아래 키보드 🎤 버튼으로 말하세요.",
           "warn"
         );
       } else if (code === "unsupported") {
@@ -1063,6 +1070,14 @@ function initRecognizer() {
           "warn"
         );
         $("text-input-bar").classList.remove("hidden");
+      } else if (code === "no-start" || code === "audio-capture" || code === "start-failed") {
+        appState.consecutiveSttFails += 1;
+        $("text-input-bar").classList.remove("hidden");
+        showNotice(
+          "Micro chưa mở được. Hãy bấm lại 1 lần nữa hoặc dùng nút 🎤 trên bàn phím bên dưới!",
+          `마이크가 바로 켜지지 않았어요(${code}). 한 번 더 누르거나 아래 입력창을 탭해 스마트폰 키보드 🎤로 말하면 100% 됩니다!`,
+          "warn"
+        );
       } else if (code === "network") {
         showNotice(
           "Kết nối mạng bị gián đoạn.",
@@ -1070,20 +1085,19 @@ function initRecognizer() {
           "warn"
         );
       } else {
-        // no-speech / audio-capture / start-failed / language-not-supported 등
+        // no-speech / language-not-supported 등
         appState.consecutiveSttFails += 1;
-        renderUserEcho("");
         if (appState.consecutiveSttFails >= 2) {
           $("text-input-bar").classList.remove("hidden");
           showNotice(
-            "Micro trình duyệt đang khó nhận giọng. Bạn có thể bấm nút 🎤 trên bàn phím bên dưới để nói nhé!",
-            `브라우저 마이크 인식이 잘 안 돼요(${code}). 아래 입력창을 눌러 스마트폰 키보드 🎤(받아쓰기)로 말하면 100% 됩니다!`,
+            "Chưa nghe rõ giọng bạn. Bạn có thể bấm ô nhập bên dưới rồi dùng nút 🎤 bàn phím nhé!",
+            `목소리가 잘 안 들렸어요(${code}). 아래 입력창을 눌러 키보드 🎤(받아쓰기)로 말하면 100% 됩니다!`,
             "warn"
           );
         } else {
           showNotice(
-            "Chưa nghe rõ giọng bạn. Hãy bấm micro và nói to rõ hơn nhé!",
-            "목소리가 잘 안 들렸어요. 마이크를 누른 뒤 1초 후 또박또박 말해 주세요.",
+            "Chưa nghe rõ giọng bạn. Nhấn micro, thấy chữ 'Đang nghe' rồi nói to rõ nhé!",
+            "목소리가 잘 안 들렸어요. 마이크가 초록색으로 켜진 뒤 또박또박 말해 주세요.",
             "info"
           );
         }
@@ -1143,9 +1157,10 @@ function bindEvents() {
 
   $("btn-mic").addEventListener("click", () => {
     if (appState.busy) return;
-    if (appState.pendingMicStartTimer) {
-      clearTimeout(appState.pendingMicStartTimer);
-      appState.pendingMicStartTimer = null;
+
+    if (recognizer && recognizer.isActive && recognizer.isActive()) {
+      recognizer.stop();
+      return;
     }
 
     const wasSpeaking =
@@ -1172,32 +1187,13 @@ function bindEvents() {
       return;
     }
 
-    if (recognizer && recognizer.isActive && recognizer.isActive()) {
-      recognizer.stop();
-      return;
-    }
-
     if (!recognizer) return;
 
+    // ★ CRITICAL (iPhone Safari + Galaxy Chrome/Samsung Internet):
+    // setTimeout 없이 반드시 사용자 클릭 스택 안에서 100% 동기로 rec.start()를 호출해야
+    // 모바일 OS가 마이크 권한/활성화 제스처를 차단하지 않고 즉시 마이크를 켭니다!
     const dirCfg = getDirectionConfig();
-    const postTtsDelay = APP_CONFIG.stt.postTtsDelayMs || 240;
-    const sinceTtsEnd = Date.now() - (appState.lastTtsEndAt || 0);
-
-    // TTS 직후(또는 말하는 중 중단)에는 모바일 OS 오디오 포커스 해제 대기 후 마이크 시작
-    if (wasSpeaking || sinceTtsEnd < postTtsDelay) {
-      const waitMs = wasSpeaking ? postTtsDelay : Math.max(80, postTtsDelay - sinceTtsEnd);
-      setTeacherState("listening");
-      renderUserEcho("...", true);
-      appState.pendingMicStartTimer = setTimeout(() => {
-        appState.pendingMicStartTimer = null;
-        if (!appState.busy && recognizer && !recognizer.isActive()) {
-          recognizer.start(dirCfg.targetLang);
-        }
-      }, waitMs);
-    } else {
-      // TTS가 꺼져 있으면 사용자 클릭 제스처 안에서 동기 시작 (iOS Safari 정책 100% 충족)
-      recognizer.start(dirCfg.targetLang);
-    }
+    recognizer.start(dirCfg.targetLang);
   });
 
   $("btn-keyboard").addEventListener("click", () => {
