@@ -187,6 +187,9 @@ function renderLatestTeacherCard(msg) {
     corrBox.classList.add("hidden");
     corrBox.innerHTML = "";
   }
+
+  const pane = document.querySelector(".dialogue-pane");
+  if (pane) pane.scrollTop = 0;
 }
 
 function renderStarterHints(topic) {
