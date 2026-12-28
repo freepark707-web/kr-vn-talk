@@ -36,6 +36,13 @@ export function isIosStandalonePwa() {
   );
 }
 
+// iOS의 Chrome(CriOS)/Firefox(FxiOS)/Edge(EdgiOS) 등 WKWebView 기반 브라우저는
+// 애플 정책상 Web Speech API가 차단되거나 무응답이므로 즉시 키보드 받아쓰기로 안내
+export function isIosNonSafari() {
+  if (!IS_IOS || typeof navigator === "undefined") return false;
+  return /CriOS|FxiOS|EdgiOS|OPiOS|KAKAOTALK|Zalo/i.test(navigator.userAgent || "");
+}
+
 function detachRec(r) {
   if (!r) return;
   try {

@@ -15,6 +15,25 @@ const IS_IOS =
 
 let speakToken = 0;
 let pendingDone = null;
+let iosAutoplayPrimed = false;
+
+// iOS Safari에서 await fetch() 이후 비동기 TTS 자동재생이 막히지 않도록
+// 사용자가 질문 전송/힌트 탭을 누른 제스처 안에서 1회만 무음 언락 수행
+export function primeTtsInGesture() {
+  if (!isTtsSupported()) return;
+  try {
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    if (IS_IOS && !iosAutoplayPrimed && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+      iosAutoplayPrimed = true;
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      u.rate = 2;
+      window.speechSynthesis.speak(u);
+    }
+  } catch (_e) {
+    /* ignore */
+  }
+}
 
 export function getTtsRate(slow = false, baseRate = null) {
   const cfg = APP_CONFIG.tts;
@@ -94,7 +113,10 @@ export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   if (!clean) return [];
   if (clean.length <= maxLen) return [clean];
-  const parts = clean.split(/(?<=[.!?。,;])\s+/);
+  // iOS Safari 구버전 호환: lookbehind 정규식 미사용!
+  const parts = (clean.match(/[^.!?。,;]+[.!?。,;]*/g) || [clean])
+    .map((s) => s.trim())
+    .filter(Boolean);
   const out = [];
   let cur = "";
   for (const p of parts) {
@@ -135,17 +157,20 @@ export function stopKoreanSpeech() {
   stopSpeech();
 }
 
-function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore) {
+function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore, skipVoiceObj = false) {
   return new Promise((resolve) => {
     if (!chunk || !isTtsSupported() || myToken !== speakToken) {
       resolve(false);
       return;
     }
     let settled = false;
+    let started = false;
+    let iosVoiceWatchdog = null;
     const done = (ok = true) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (iosVoiceWatchdog) clearTimeout(iosVoiceWatchdog);
       if (pendingDone === done) pendingDone = null;
       resolve(ok);
     };
@@ -153,20 +178,32 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore)
     const timer = setTimeout(() => done(false), APP_CONFIG.tts.utterTimeoutMs);
 
     let utter;
+    let assignedVoice = false;
     try {
       utter = new SpeechSynthesisUtterance(chunk);
       utter.lang = lang || APP_CONFIG.tts.lang;
-      const best = pickBestVoice(utter.lang);
-      if (best) {
-        try {
-          utter.voice = best;
-        } catch (_vErr) {
-          /* ignore */
+      if (!skipVoiceObj) {
+        const best = pickBestVoice(utter.lang);
+        if (best) {
+          try {
+            utter.voice = best;
+            assignedVoice = true;
+          } catch (_vErr) {
+            /* ignore */
+          }
         }
       }
       utter.rate = getTtsRate(slow, baseRate);
       utter.pitch = APP_CONFIG.tts.pitch;
       utter.volume = APP_CONFIG.tts.volume;
+      utter.onstart = () => {
+        started = true;
+        iosAutoplayPrimed = true;
+        if (iosVoiceWatchdog) {
+          clearTimeout(iosVoiceWatchdog);
+          iosVoiceWatchdog = null;
+        }
+      };
       utter.onend = () => done(true);
       utter.onerror = () => done(false);
     } catch (_e) {
@@ -184,6 +221,18 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore)
           window.speechSynthesis.resume();
         }
         window.speechSynthesis.speak(utter);
+        // iOS Safari에서 특정 voice 객체가 묵묵부답이면 1.2초 후 voice 지정 없이 OS 기본 음성으로 1회 재시도
+        if (IS_IOS && assignedVoice && !skipVoiceObj) {
+          iosVoiceWatchdog = setTimeout(() => {
+            if (!started && !settled && myToken === speakToken) {
+              settled = true;
+              clearTimeout(timer);
+              if (pendingDone === done) pendingDone = null;
+              try { window.speechSynthesis.cancel(); } catch (_e) { /* ignore */ }
+              speakSingleChunk(chunk, lang, slow, baseRate, myToken, false, true).then(resolve);
+            }
+          }, 1200);
+        }
       } catch (_e) {
         done(false);
       }

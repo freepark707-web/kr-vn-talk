@@ -240,12 +240,25 @@ export async function requestTeacherReply({
           userMessage,
         };
 
-    const res = await fetch(proxyUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify(requestBody),
-    });
+    let res;
+    try {
+      res = await fetch(proxyUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(requestBody),
+      });
+    } catch (firstErr) {
+      // 모바일 4G/Wi-Fi 순간 끊김 시 1회 자동 재시도 (AbortError 제외)
+      if (firstErr && firstErr.name === "AbortError") throw firstErr;
+      await new Promise((r) => setTimeout(r, 450));
+      res = await fetch(proxyUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(requestBody),
+      });
+    }
 
     if (!res.ok) {
       return { ok: false, mode: "proxy", error: `http_${res.status}` };

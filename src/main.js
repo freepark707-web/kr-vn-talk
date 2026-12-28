@@ -10,12 +10,14 @@ import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
   isTtsSupported,
+  primeTtsInGesture,
   speakText,
   stopSpeech,
 } from "./tts.js";
 import {
   createKoreanRecognizer,
   isIosDevice,
+  isIosNonSafari,
   isIosStandalonePwa,
   isSttSupported,
 } from "./stt.js";
@@ -624,6 +626,7 @@ function renderStarterHints(topic) {
     chip.innerHTML = `<span>${escapeHtml(primary)}</span><small>${escapeHtml(sub)}</small>`;
     chip.addEventListener("click", () => {
       if (appState.busy) return;
+      primeTtsInGesture();
       handleUserUtterance(primary);
     });
     wrap.appendChild(chip);
@@ -1000,7 +1003,7 @@ async function handleUserUtterance(spokenText) {
     renderLatestTeacherCard(fallbackReply);
     showNotice(
       "Mạng hoặc máy chủ AI tạm bận. Hãy thử nói lại nhé.",
-      "잠시만요 — 응답이 지연되어 다시 시도해 주세요.",
+      `잠시만요 — AI 응답이 지연되었습니다(${res.error || "network"}). 다시 시도해 주세요.`,
       "warn"
     );
     return;
@@ -1174,11 +1177,11 @@ function bindEvents() {
       setTeacherState("idle");
     }
 
-    if (isIosStandalonePwa() || !isSttSupported()) {
+    if (isIosStandalonePwa() || isIosNonSafari() || !isSttSupported()) {
       showNotice(
-        "Trình duyệt/PWA hạn chế micro web. Hãy bấm vào ô nhập bên dưới và dùng nút 🎤 bàn phím nhé!",
-        isIosStandalonePwa()
-          ? "아이폰 홈화면 앱(PWA)은 정책상 웹 마이크가 제한됩니다. Safari로 열거나 아래 입력창의 키보드 🎤(받아쓰기)로 말하세요!"
+        "Trên iPhone (Chrome/Zalo/PWA), hãy chạm ô nhập bên dưới và bấm nút 🎤 trên bàn phím để nói nhé!",
+        isIosStandalonePwa() || isIosNonSafari()
+          ? "아이폰 Chrome·잘로·홈화면 앱에서는 아래 입력창의 키보드 🎤(받아쓰기) 버튼으로 말하면 100% 작동합니다! (웹 마이크는 Safari 전용)"
           : "음성인식 미지원 브라우저입니다. 아래 입력창의 키보드 🎤(받아쓰기)를 사용해 주세요.",
         "warn"
       );
@@ -1208,6 +1211,7 @@ function bindEvents() {
     const val = input.value.trim();
     if (!val || appState.busy) return;
     input.value = "";
+    primeTtsInGesture();
     handleUserUtterance(val);
   });
 
