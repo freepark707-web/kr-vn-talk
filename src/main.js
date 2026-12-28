@@ -29,6 +29,7 @@ import {
   recordTopicVisit,
   recordTurnMemory,
 } from "./memory.js";
+import { initInAppEscape } from "./inapp_escape.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1062,6 +1063,7 @@ function bindEvents() {
 }
 
 async function init() {
+  initInAppEscape();
   bindFirstGestureUnlock();
   preloadAvatars();
   buildLevelControls();

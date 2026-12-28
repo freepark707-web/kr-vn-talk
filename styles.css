@@ -1452,3 +1452,78 @@ body {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ==================== 카톡·잘로 인앱 브라우저 탈출 배너 ==================== */
+.inapp-banner {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
+  border-bottom: 1px solid #ead4a6;
+  padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 4px 14px rgba(59, 44, 15, 0.08);
+}
+
+.inapp-banner-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inapp-banner-copy strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.inapp-banner-copy p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  opacity: 0.9;
+}
+
+.inapp-close-btn {
+  border: 0;
+  background: transparent;
+  color: var(--amber-ink);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.inapp-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inapp-btn-primary,
+.inapp-btn-secondary {
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.inapp-btn-primary {
+  border: 0;
+  background: var(--sage);
+  color: #fff;
+}
+
+.inapp-btn-secondary {
+  border: 1px solid #d9bc82;
+  background: #fffdf7;
+  color: var(--amber-ink);
+}

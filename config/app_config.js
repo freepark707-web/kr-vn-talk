@@ -257,4 +257,11 @@ export const APP_CONFIG = {
     noticeDurationMs: 4600,
     proxyStorageKey: "kr_vn_talk_proxy_url_v1",
   },
+
+  // 카톡·잘로(Zalo) 등 인앱 브라우저 자동 탈출 및 안내 배너 설정
+  inAppEscape: {
+    enabled: true,
+    autoRedirect: true,
+    sessionGuardKey: "kr_vn_talk_inapp_escaped_v1",
+  },
 };

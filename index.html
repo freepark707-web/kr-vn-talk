@@ -14,9 +14,24 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
 </head>
 <body>
+  <!-- ================= 0. 카톡·잘로 인앱 브라우저 탈출 배너 (일반 브라우저에선 숨김) ================= -->
+  <aside id="inapp-banner" class="inapp-banner hidden" role="region" aria-label="외부 브라우저 열기 안내">
+    <div class="inapp-banner-row">
+      <div class="inapp-banner-copy">
+        <strong id="inapp-banner-title">인앱 브라우저에서는 마이크가 제한돼요</strong>
+        <p id="inapp-banner-desc">Safari / Chrome으로 열면 마이크가 바로 작동합니다.</p>
+      </div>
+      <button id="btn-inapp-close" type="button" class="inapp-close-btn" aria-label="안내 닫기">✕</button>
+    </div>
+    <div class="inapp-banner-actions">
+      <button id="btn-inapp-open" type="button" class="inapp-btn-primary hidden">🌐 브라우저로 열기</button>
+      <button id="btn-inapp-copy" type="button" class="inapp-btn-secondary">📋 주소 복사</button>
+    </div>
+  </aside>
+
   <!-- ================= 1. 시작 화면 (방향 + 레벨 + 주제 선택) ================= -->
   <section id="home-screen" class="home-screen">
     <header class="home-header">
@@ -226,6 +241,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=2.0.0"></script>
+  <script type="module" src="./src/main.js?v=2.2.0"></script>
 </body>
 </html>
