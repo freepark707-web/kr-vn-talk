@@ -290,7 +290,7 @@ export function createKoreanRecognizer({
     };
 
     instance.onerror = (event) => {
-      if (myToken !== sessionToken || abortedByUser || delivered) return;
+      if (!active || myToken !== sessionToken || abortedByUser || delivered) return;
       const code = (event && event.error) || "unknown";
 
       // ★ 이미 잡힌 말이 있으면 어떤 에러가 떠도 절대 버리지 않고 즉시 구출!
@@ -301,13 +301,14 @@ export function createKoreanRecognizer({
 
       clearTimers();
       active = false;
+      detachRec(instance);
       rec = null;
       if (typeof onEnd === "function") onEnd();
       if (typeof onError === "function") onError(code);
     };
 
     instance.onend = () => {
-      if (myToken !== sessionToken || abortedByUser || delivered) return;
+      if (!active || myToken !== sessionToken || abortedByUser || delivered) return;
 
       if (getCapturedText()) {
         finishAndDeliver(myToken);
@@ -317,6 +318,7 @@ export function createKoreanRecognizer({
       const wasStarted = hardwareStarted;
       clearTimers();
       active = false;
+      detachRec(instance);
       rec = null;
       if (typeof onEnd === "function") onEnd();
       if (typeof onError === "function") onError(wasStarted ? "no-speech" : "no-start");

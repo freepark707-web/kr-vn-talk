@@ -1657,3 +1657,20 @@ body {
   background: #ffffff;
   color: var(--sage-dark);
 }
+
+/* ==================== iOS 전용 '탭해서 답하기' 마이크 상태 ==================== */
+.mic-btn.is-waiting-tts {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.mic-btn.is-ready-tap {
+  box-shadow: 0 0 0 5px rgba(36, 89, 71, 0.22), 0 8px 20px rgba(36, 89, 71, 0.32);
+  animation: ios-tap-ready 1.9s ease-in-out infinite;
+}
+
+@keyframes ios-tap-ready {
+  0%, 100% { box-shadow: 0 0 0 4px rgba(36, 89, 71, 0.18), 0 8px 20px rgba(36, 89, 71, 0.30); }
+  50% { box-shadow: 0 0 0 10px rgba(36, 89, 71, 0.08), 0 8px 24px rgba(36, 89, 71, 0.38); }
+}
