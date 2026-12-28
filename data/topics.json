@@ -1,0 +1,81 @@
+{
+  "_source": "Excerpted (read-only copy) from freepark707-web/kr-vn-tutor data.js (level: socap1 01과·03과·07과·08과·10과 & dlg_06)",
+  "topics": [
+    {
+      "id": "greeting",
+      "emoji": "👋",
+      "category_ko": "인사 · 소개",
+      "category_vi": "Chào hỏi · Giới thiệu",
+      "desc_vi": "Chào hỏi nhẹ nhàng và giới thiệu bản thân",
+      "sourceRef": "kr-vn-tutor/data.js -> socap1: 01과 소개 (sc1_01_01~03)",
+      "contextKo": "인사와 자기소개(초급1 01과). 안부 묻기, 이름/고향/오늘 기분 이야기하기.",
+      "opening": {
+        "ko": "안녕하세요! 만나서 반가워요. 오늘 기분이 어때요?",
+        "roman": "an-nyeong-ha-se-yo! man-na-seo ban-ga-wo-yo. o-neul gi-bu-ni eo-ttae-yo?",
+        "vi": "Xin chào! Rất vui được gặp bạn. Hôm nay tâm trạng bạn thế nào?"
+      },
+      "starterHints": [
+        { "ko": "안녕하세요, 오늘 기분이 좋아요.", "vi": "Xin chào, hôm nay tôi thấy vui." },
+        { "ko": "저는 베트남 사람이에요.", "vi": "Tôi là người Việt Nam." },
+        { "ko": "요즘 한국어를 공부해요.", "vi": "Dạo này tôi đang học tiếng Hàn." }
+      ]
+    },
+    {
+      "id": "cafe",
+      "emoji": "☕",
+      "category_ko": "카페 · 음식",
+      "category_vi": "Cà phê · Ăn uống",
+      "desc_vi": "Gọi đồ uống và nói về món ăn yêu thích",
+      "sourceRef": "kr-vn-tutor/data.js -> socap1: 08과 음식 (sc1_08_01~04) & dlg_06",
+      "contextKo": "카페 주문과 좋아하는 음식 이야기(초급1 08과 + 카페 회화). 커피/차 주문, 먹고 싶은 음식 묻기.",
+      "opening": {
+        "ko": "어서 오세요! 카페에 왔어요. 무슨 음료 마시고 싶어요?",
+        "roman": "eo-seo o-se-yo! ka-pe-e wa-sseo-yo. mu-seun eum-nyo ma-si-go si-peo-yo?",
+        "vi": "Xin mời vào! Chúng ta đang ở quán cà phê. Bạn muốn uống đồ uống gì?"
+      },
+      "starterHints": [
+        { "ko": "아이스 커피 한 잔 주세요.", "vi": "Cho tôi một ly cà phê đá." },
+        { "ko": "덜 달게 해 주세요.", "vi": "Làm ít ngọt giúp tôi nhé." },
+        { "ko": "저는 쌀국수를 좋아해요.", "vi": "Tôi thích ăn phở." }
+      ]
+    },
+    {
+      "id": "shopping",
+      "emoji": "🛍️",
+      "category_ko": "물건 사기",
+      "category_vi": "Mua sắm",
+      "desc_vi": "Hỏi giá và mua đồ đơn giản ở cửa hàng",
+      "sourceRef": "kr-vn-tutor/data.js -> socap1: 07과 물건 사기 (sc1_07_01~04)",
+      "contextKo": "가게에서 물건 사기(초급1 07과). 얼마예요, 몇 개 주세요, 과일/빵/옷 고르기.",
+      "opening": {
+        "ko": "어서 오세요! 무엇을 찾으세요? 오늘 뭐 사고 싶어요?",
+        "roman": "eo-seo o-se-yo! mu-eo-seul cha-jeu-se-yo? o-neul mwo sa-go si-peo-yo?",
+        "vi": "Xin mời vào! Bạn tìm mua gì ạ? Hôm nay bạn muốn mua gì?"
+      },
+      "starterHints": [
+        { "ko": "이 사과 얼마예요?", "vi": "Quả táo này bao nhiêu tiền?" },
+        { "ko": "사과 세 개 주세요.", "vi": "Cho tôi ba quả táo." },
+        { "ko": "물 한 병하고 빵 하나 주세요.", "vi": "Cho tôi một chai nước và một cái bánh mì." }
+      ]
+    },
+    {
+      "id": "daily",
+      "emoji": "🏡",
+      "category_ko": "일상 · 가족",
+      "category_vi": "Đời sống · Gia đình",
+      "desc_vi": "Trò chuyện về một ngày thường và gia đình",
+      "sourceRef": "kr-vn-tutor/data.js -> socap1: 03과 일상생활 & 10과 가족",
+      "contextKo": "하루 일과와 가족 이야기(초급1 03과·10과). 오늘 뭐 했어요, 가족은 몇 명이에요.",
+      "opening": {
+        "ko": "오늘 하루 잘 보냈어요? 집에 가서 보통 뭐 해요?",
+        "roman": "o-neul ha-ru jal bo-nae-sseo-yo? ji-be ga-seo bo-tong mwo hae-yo?",
+        "vi": "Hôm nay bạn trải qua một ngày tốt chứ? Về nhà bạn thường làm gì?"
+      },
+      "starterHints": [
+        { "ko": "집에서 가족하고 밥을 먹어요.", "vi": "Tôi ăn cơm cùng gia đình ở nhà." },
+        { "ko": "카페에서 커피를 마셨어요.", "vi": "Tôi đã uống cà phê ở quán." },
+        { "ko": "우리 가족은 세 명이에요.", "vi": "Gia đình tôi có ba người." }
+      ]
+    }
+  ]
+}

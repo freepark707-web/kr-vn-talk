@@ -1,0 +1,8 @@
+# 로컬 백업 및 비밀 환경변수 커밋 방지
+_backups/
+.env
+.env.*
+.dev.vars
+worker/.dev.vars
+worker/.wrangler/
+node_modules/

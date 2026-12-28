@@ -1,0 +1,10 @@
+# Cloudflare Workers 설정 (★ API 키는 절대 여기 적지 마세요!)
+# 키 등록: wrangler secret put XAI_API_KEY
+
+name = "kr-vn-talk-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+GROK_MODEL = "grok-3-mini"
+ALLOWED_ORIGIN = "https://freepark707-web.github.io"

@@ -1,0 +1,17 @@
+{
+  "name": "Trò Chuyện Tiếng Hàn · 한국어 영상통화",
+  "short_name": "한국어 통화",
+  "description": "성인 초급1 한국어 영상통화 자유대화",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f3ed",
+  "theme_color": "#245947",
+  "icons": [
+    {
+      "src": "./assets/teacher_idle.jpg",
+      "sizes": "960x720",
+      "type": "image/jpeg"
+    }
+  ]
+}
