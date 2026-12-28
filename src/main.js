@@ -137,19 +137,35 @@ function renderTopicCards() {
   if (!grid) return;
   grid.innerHTML = "";
   appState.topics.forEach((topic) => {
+    const isFeatured = Boolean(topic.featured);
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "topic-card";
+    btn.className = isFeatured ? "topic-card is-featured" : "topic-card";
     btn.dataset.topicId = topic.id;
-    btn.innerHTML = `
-      <span class="topic-emoji" aria-hidden="true">${escapeHtml(topic.emoji)}</span>
-      <div class="topic-meta">
-        <strong class="topic-ko">${escapeHtml(topic.category_ko)}</strong>
-        <span class="topic-vi">${escapeHtml(topic.category_vi)}</span>
-        <small class="topic-desc">${escapeHtml(topic.desc_vi)}</small>
-      </div>
-      <span class="topic-call-ico" aria-hidden="true">📞</span>
-    `;
+    btn.innerHTML = isFeatured
+      ? `
+        <span class="topic-emoji" aria-hidden="true">${escapeHtml(topic.emoji)}</span>
+        <div class="topic-meta">
+          <div class="topic-title-row">
+            <strong class="topic-ko">${escapeHtml(topic.category_ko)}</strong>
+            <span class="free-pill">Tự do · 무제한</span>
+          </div>
+          <span class="topic-vi">${escapeHtml(topic.category_vi)}</span>
+          <small class="topic-desc">${escapeHtml(topic.desc_vi)}</small>
+        </div>
+        <span class="topic-call-ico" aria-hidden="true">📞</span>
+      `
+      : `
+        <div class="topic-card-top">
+          <span class="topic-emoji" aria-hidden="true">${escapeHtml(topic.emoji)}</span>
+          <span class="topic-call-ico" aria-hidden="true">📞</span>
+        </div>
+        <div class="topic-meta">
+          <strong class="topic-ko">${escapeHtml(topic.category_ko)}</strong>
+          <span class="topic-vi">${escapeHtml(topic.category_vi)}</span>
+          <small class="topic-desc">${escapeHtml(topic.desc_vi)}</small>
+        </div>
+      `;
     btn.addEventListener("click", () => startCall(topic));
     grid.appendChild(btn);
   });
