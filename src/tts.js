@@ -221,17 +221,25 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, hadActiveBefore,
           window.speechSynthesis.resume();
         }
         window.speechSynthesis.speak(utter);
-        // iOS Safari에서 특정 voice 객체가 묵묵부답이면 1.2초 후 voice 지정 없이 OS 기본 음성으로 1회 재시도
-        if (IS_IOS && assignedVoice && !skipVoiceObj) {
-          iosVoiceWatchdog = setTimeout(() => {
-            if (!started && !settled && myToken === speakToken) {
-              settled = true;
-              clearTimeout(timer);
-              if (pendingDone === done) pendingDone = null;
-              try { window.speechSynthesis.cancel(); } catch (_e) { /* ignore */ }
-              speakSingleChunk(chunk, lang, slow, baseRate, myToken, false, true).then(resolve);
-            }
-          }, 1200);
+        // iOS Safari에서 발화가 시작되지 않으면 1.2초 후 기본 음성 재시도 / 그래도 무응답이면 1.5초 후 빠르게 종료(speaking 고착 방지)
+        if (IS_IOS) {
+          if (assignedVoice && !skipVoiceObj) {
+            iosVoiceWatchdog = setTimeout(() => {
+              if (!started && !settled && myToken === speakToken) {
+                settled = true;
+                clearTimeout(timer);
+                if (pendingDone === done) pendingDone = null;
+                try { window.speechSynthesis.cancel(); } catch (_e) { /* ignore */ }
+                speakSingleChunk(chunk, lang, slow, baseRate, myToken, false, true).then(resolve);
+              }
+            }, 1200);
+          } else {
+            iosVoiceWatchdog = setTimeout(() => {
+              if (!started && !settled && myToken === speakToken) {
+                done(false);
+              }
+            }, 1500);
+          }
         }
       } catch (_e) {
         done(false);

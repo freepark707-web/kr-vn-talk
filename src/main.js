@@ -220,15 +220,13 @@ function setTeacherState(nextState) {
   const ios = isIosDevice();
   if (micBtn) {
     const listening = nextState === "listening";
-    const waitingTtsOnIos = ios && nextState === "speaking";
     const readyTapOnIos = ios && nextState === "idle" && !appState.busy;
     micBtn.classList.toggle("is-listening", listening);
-    micBtn.classList.toggle("is-waiting-tts", waitingTtsOnIos);
+    micBtn.classList.remove("is-waiting-tts");
     micBtn.classList.toggle("is-ready-tap", readyTapOnIos);
     micBtn.setAttribute("aria-pressed", String(listening));
-    // ★ iOS: TTS가 완전히 끝난 뒤(onend -> idle)에만 마이크 활성 (AVAudioSession 충돌 방지)
-    // ★ 안드로이드: 기존처럼 thinking일 때만 비활성 (말하는 중 중단·발화 그대로 유지)
-    micBtn.disabled = nextState === "thinking" || waitingTtsOnIos;
+    // ★ 마이크 버튼은 speaking 중에도 절대 잠그지 않음 (iOS에서 TTS onend 누락 시 버튼 먹통 방지!)
+    micBtn.disabled = nextState === "thinking";
   }
   if (micLabel) {
     if (nextState === "listening") {
@@ -239,17 +237,10 @@ function setTeacherState(nextState) {
     } else if (nextState === "thinking") {
       micLabel.textContent = "잠시만요... · Chờ cô một chút...";
     } else if (nextState === "speaking") {
-      if (ios) {
-        micLabel.textContent =
-          appState.directionId === "ko_to_vi"
-            ? "선생님 말씀 중... 끝나면 탭해서 답하기"
-            : "Cô đang nói... xong rồi chạm để trả lời · 끝나면 탭";
-      } else {
-        micLabel.textContent =
-          appState.directionId === "ko_to_vi"
-            ? "탭해서 바로 말하기 · Nhấn để nói"
-            : "Nhấn để ngắt & nói · 탭해서 말하기";
-      }
+      micLabel.textContent =
+        appState.directionId === "ko_to_vi"
+          ? "탭해서 바로 말하기 · Nhấn để nói"
+          : "Chạm để trả lời · 탭해서 말하기";
     } else if (ios) {
       micLabel.textContent =
         appState.directionId === "ko_to_vi"
@@ -1185,17 +1176,25 @@ function bindEvents() {
       return;
     }
 
-    const wasSpeaking =
-      appState.teacherState === "speaking" ||
-      ("speechSynthesis" in window &&
-        (window.speechSynthesis.speaking || window.speechSynthesis.pending));
+    const synthActuallySpeaking =
+      "speechSynthesis" in window &&
+      Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
 
-    // ★ iOS: TTS가 완전히 끝난 뒤(onend)에만 마이크 시작 (오디오 세션 충돌 방지)
-    if (isIosDevice() && wasSpeaking) {
+    // ★ iOS에서 실제로 TTS 소리가 재생 중이면 1번째 탭은 음성만 깔끔히 정지(오디오 충돌 방지),
+    //   이미 소리가 끝났는데 onend만 안 온 경우엔 막지 않고 바로 동기 rec.start() 실행!
+    if (isIosDevice() && synthActuallySpeaking) {
+      stopSpeech();
+      appState.lastTtsEndAt = Date.now();
+      setTeacherState("idle");
+      showNotice(
+        "Đã dừng giọng cô. Hãy chạm micro thêm 1 lần nữa để nói nhé!",
+        "선생님 음성을 멈췄어요. 지금 마이크를 한 번 더 탭해서 말하세요!",
+        "info"
+      );
       return;
     }
 
-    if (wasSpeaking) {
+    if (appState.teacherState === "speaking" || synthActuallySpeaking) {
       stopSpeech();
       appState.lastTtsEndAt = Date.now();
       setTeacherState("idle");
