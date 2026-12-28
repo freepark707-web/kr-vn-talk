@@ -46,12 +46,16 @@ function normalizeTeacherReply(rawObj, fallbackKo = "") {
   const roman = String((rawObj && rawObj.roman) || "").trim() || romanizeKorean(ko);
 
   let correction = null;
-  if (rawObj && rawObj.correction && typeof rawObj.correction === "object") {
-    const nat = String(rawObj.correction.natural || "").trim();
-    const tipVi = String(rawObj.correction.tip_vi || "").trim();
-    const orig = String(rawObj.correction.original || "").trim();
-    if (nat || tipVi) {
-      correction = { original: orig, natural: nat, tip_vi: tipVi };
+  if (rawObj && rawObj.correction) {
+    if (typeof rawObj.correction === "object") {
+      const nat = String(rawObj.correction.natural || "").trim();
+      const tipVi = String(rawObj.correction.tip_vi || "").trim();
+      const orig = String(rawObj.correction.original || "").trim();
+      if (nat || tipVi) {
+        correction = { original: orig, natural: nat, tip_vi: tipVi };
+      }
+    } else if (typeof rawObj.correction === "string" && rawObj.correction.trim()) {
+      correction = { original: "", natural: rawObj.correction.trim(), tip_vi: "" };
     }
   }
 
@@ -184,25 +188,39 @@ export async function requestTeacherReply({ topic, history, userMessage, onSlow 
         content: m.role === "teacher" ? m.ko : m.text,
       }));
 
+    const isNotebookChatWorker = /\/notebook\/chat\/?(\?.*)?$/i.test(proxyUrl);
+    const topicHint =
+      topic && topic.contextKo
+        ? `\n[현재 시작 주제]: ${topic.category_ko} (${topic.contextKo})`
+        : "";
+
+    const requestBody = isNotebookChatWorker
+      ? {
+          sources_text: `${APP_CONFIG.llm.systemPrompt}${topicHint}`,
+          history: trimmedHistory,
+          question: userMessage,
+        }
+      : {
+          topic: topic
+            ? {
+                id: topic.id,
+                category_ko: topic.category_ko,
+                category_vi: topic.category_vi,
+                contextKo: topic.contextKo,
+              }
+            : null,
+          systemPrompt: APP_CONFIG.llm.systemPrompt,
+          maxTokens: APP_CONFIG.llm.maxTokens,
+          temperature: APP_CONFIG.llm.temperature,
+          history: trimmedHistory,
+          userMessage,
+        };
+
     const res = await fetch(proxyUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        topic: topic
-          ? {
-              id: topic.id,
-              category_ko: topic.category_ko,
-              category_vi: topic.category_vi,
-              contextKo: topic.contextKo,
-            }
-          : null,
-        systemPrompt: APP_CONFIG.llm.systemPrompt,
-        maxTokens: APP_CONFIG.llm.maxTokens,
-        temperature: APP_CONFIG.llm.temperature,
-        history: trimmedHistory,
-        userMessage,
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!res.ok) {
@@ -214,7 +232,7 @@ export async function requestTeacherReply({ topic, history, userMessage, onSlow 
     }
 
     const data = await res.json();
-    // Worker가 이미 파싱된 { reply: { ko, vi, roman, correction } } 또는 { content: "..." } 반환
+    // Worker 응답 형식 모두 지원: { reply }, { answer }(/notebook/chat), { content }(/chat), OpenAI choices
     if (data && data.reply && data.reply.ko) {
       return {
         ok: true,
@@ -223,7 +241,10 @@ export async function requestTeacherReply({ topic, history, userMessage, onSlow 
       };
     }
     const rawContent =
-      (data && (data.content || (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
+      (data &&
+        (data.answer ||
+          data.content ||
+          (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
       "";
     const parsed = tryParseJsonReply(rawContent);
     if (!parsed || !parsed.ko) {

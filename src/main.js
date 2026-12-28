@@ -121,7 +121,7 @@ function updateProxyBadge() {
   const hasProxy = Boolean(getActiveProxyUrl());
   const homeBadge = $("home-mode-badge");
   const callBadge = $("call-mode-badge");
-  const label = hasProxy ? "Grok AI 연결됨" : "연습 데모 · 프록시 미연결";
+  const label = hasProxy ? "AI 실시간 연결됨" : "연습 데모 · 프록시 미연결";
   if (homeBadge) {
     homeBadge.textContent = label;
     homeBadge.classList.toggle("is-live", hasProxy);
