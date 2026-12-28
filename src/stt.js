@@ -1,6 +1,10 @@
 // ============================================================================
 // 🎙️ src/stt.js — 브라우저 내장 무료 한국어 음성인식 (Web Speech API)
 // ★ 프라이버시: 오디오 녹음/저장/외부전송 0% (실시간 텍스트 인식 후 즉시 폐기)
+// ★ iOS Safari 대응:
+//   - iOS Safari는 isFinal=true를 보내지 않고 interim만 남긴 채 onend가 뜨는 경우가 많아
+//     finalText가 비어도 lastInterim을 자동 채택해 '계속 다시 말하세요' 루프를 방지합니다.
+//   - 말이 멈춘 뒤 2.2초 무음 시 자동 종료(silence auto-stop)로 아이폰 사용성 개선.
 // ============================================================================
 
 import { APP_CONFIG } from "../config/app_config.js";
@@ -19,6 +23,7 @@ export function createKoreanRecognizer({ onStart, onInterim, onResult, onError, 
   if (!Ctor) {
     return {
       supported: false,
+      isActive: () => false,
       start: () => {
         if (typeof onError === "function") onError("unsupported");
       },
@@ -29,21 +34,55 @@ export function createKoreanRecognizer({ onStart, onInterim, onResult, onError, 
 
   let rec = null;
   let active = false;
+  let abortedByUser = false;
+  let delivered = false;
   let finalText = "";
-  let gotResult = false;
-  let timer = null;
+  let lastInterim = "";
+  let maxTimer = null;
+  let silenceTimer = null;
 
-  const clearTimer = () => {
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
+  const clearTimers = () => {
+    if (maxTimer) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    if (silenceTimer) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
     }
   };
+
+  function deliverIfReady() {
+    if (delivered || abortedByUser) return false;
+    const cleaned = (finalText || lastInterim).trim();
+    if (cleaned.length >= APP_CONFIG.stt.minUtteranceChars) {
+      delivered = true;
+      if (typeof onResult === "function") onResult(cleaned);
+      return true;
+    }
+    return false;
+  }
+
+  function armSilenceAutoStop() {
+    if (silenceTimer) clearTimeout(silenceTimer);
+    // 말이 잡힌 뒤 2.2초간 새 음절이 없으면 자동 종료해 iOS에서 멈추는 현상 방지
+    silenceTimer = setTimeout(() => {
+      if (active && rec && (finalText || lastInterim)) {
+        try {
+          rec.stop();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+    }, 2200);
+  }
 
   function start() {
     if (active) return;
     finalText = "";
-    gotResult = false;
+    lastInterim = "";
+    abortedByUser = false;
+    delivered = false;
 
     try {
       rec = new Ctor();
@@ -57,8 +96,8 @@ export function createKoreanRecognizer({ onStart, onInterim, onResult, onError, 
     }
 
     active = true;
-    clearTimer();
-    timer = setTimeout(() => {
+    clearTimers();
+    maxTimer = setTimeout(() => {
       if (active && rec) {
         try {
           rec.stop();
@@ -88,48 +127,58 @@ export function createKoreanRecognizer({ onStart, onInterim, onResult, onError, 
 
       if (combinedFinal) {
         finalText = combinedFinal;
-        gotResult = true;
       }
-      if (interim && typeof onInterim === "function") {
-        onInterim(interim);
-      } else if (finalText && typeof onInterim === "function") {
-        onInterim(finalText);
+      const mergedDisplay = [combinedFinal, interim].filter(Boolean).join(" ").trim();
+      if (mergedDisplay) {
+        lastInterim = mergedDisplay;
+        if (typeof onInterim === "function") onInterim(mergedDisplay);
+        armSilenceAutoStop();
       }
     };
 
     rec.onerror = (event) => {
-      clearTimer();
+      clearTimers();
       const code = (event && event.error) || "unknown";
-      if (code === "aborted") return;
+      if (abortedByUser || code === "aborted") {
+        active = false;
+        return;
+      }
+      // iOS Safari: 이미 음성이 잡혀 있는데 no-speech 에러가 뒤따르면 버리지 않고 결과 채택!
+      if ((code === "no-speech" || code === "audio-capture") && (finalText || lastInterim)) {
+        active = false;
+        if (typeof onEnd === "function") onEnd();
+        deliverIfReady();
+        return;
+      }
       active = false;
+      if (typeof onEnd === "function") onEnd();
       if (typeof onError === "function") onError(code);
     };
 
     rec.onend = () => {
-      clearTimer();
+      clearTimers();
       const wasActive = active;
       active = false;
       if (typeof onEnd === "function") onEnd();
 
-      const cleaned = finalText.trim();
-      if (wasActive && gotResult && cleaned.length >= APP_CONFIG.stt.minUtteranceChars) {
-        if (typeof onResult === "function") onResult(cleaned);
-      } else if (wasActive && !gotResult) {
-        if (typeof onError === "function") onError("no-speech");
+      if (!wasActive || abortedByUser || delivered) return;
+      const ok = deliverIfReady();
+      if (!ok && typeof onError === "function") {
+        onError("no-speech");
       }
     };
 
     try {
       rec.start();
     } catch (_e) {
-      clearTimer();
+      clearTimers();
       active = false;
       if (typeof onError === "function") onError("start-failed");
     }
   }
 
   function stop() {
-    clearTimer();
+    clearTimers();
     if (rec && active) {
       try {
         rec.stop();
@@ -140,7 +189,8 @@ export function createKoreanRecognizer({ onStart, onInterim, onResult, onError, 
   }
 
   function abort() {
-    clearTimer();
+    clearTimers();
+    abortedByUser = true;
     active = false;
     if (rec) {
       try {

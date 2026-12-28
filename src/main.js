@@ -16,6 +16,13 @@ import {
 import { createKoreanRecognizer, isSttSupported } from "./stt.js";
 import { getActiveProxyUrl, requestTeacherReply, saveProxyUrl } from "./llm.js";
 import { romanizeKorean } from "./romanize.js";
+import {
+  buildOpeningWithMemory,
+  clearMemoryProfile,
+  loadMemoryProfile,
+  recordTopicVisit,
+  recordTurnMemory,
+} from "./memory.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,6 +37,7 @@ const appState = {
   topics: [],
   activeTopic: null,
   activeLevelId: APP_CONFIG.levels.defaultId,
+  memoryProfile: loadMemoryProfile(),
   teacherState: "idle", // idle | listening | thinking | speaking
   showVi: APP_CONFIG.ui.showTranslationDefault,
   viCompact: false,
@@ -248,7 +256,7 @@ function updateProxyBadge() {
   const hasProxy = Boolean(getActiveProxyUrl());
   const homeBadge = $("home-mode-badge");
   const callBadge = $("call-mode-badge");
-  const label = hasProxy ? "AI 실시간 연결됨" : "연습 데모 · 프록시 미연결";
+  const label = hasProxy ? "AI 연결" : "Demo";
   if (homeBadge) {
     homeBadge.textContent = label;
     homeBadge.classList.toggle("is-live", hasProxy);
@@ -256,6 +264,105 @@ function updateProxyBadge() {
   if (callBadge) {
     callBadge.textContent = hasProxy ? "AI Live" : "Demo";
     callBadge.classList.toggle("is-live", hasProxy);
+  }
+}
+
+function updateReviewBadge() {
+  const badge = $("review-count-badge");
+  if (!badge) return;
+  const count = (appState.memoryProfile && appState.memoryProfile.weakItems)
+    ? appState.memoryProfile.weakItems.length
+    : 0;
+  badge.textContent = String(count);
+  badge.classList.toggle("hidden", count === 0);
+}
+
+function renderReviewModal() {
+  const body = $("review-body");
+  const clearBtn = $("btn-clear-memory");
+  if (!body) return;
+
+  const profile = loadMemoryProfile();
+  appState.memoryProfile = profile;
+  updateReviewBadge();
+
+  const weak = (profile.weakItems || []).slice(0, APP_CONFIG.memory.reviewListLimit);
+  const patterns = profile.errorPatterns || [];
+  const learned = profile.learnedWords || [];
+  const hasAny = weak.length > 0 || patterns.length > 0 || learned.length > 0;
+
+  if (clearBtn) clearBtn.disabled = !hasAny;
+
+  if (!hasAny) {
+    body.innerHTML = `
+      <div class="review-empty">
+        Chưa có điểm yếu nào được lưu.<br />Hãy trò chuyện với cô Jiyeon, hệ thống sẽ tự ghi nhớ nhé!
+        <span>아직 쌓인 약점 표현이 없어요. 선생님과 대화하면 자동으로 복습 목록에 쌓입니다.</span>
+      </div>
+    `;
+    return;
+  }
+
+  body.innerHTML = "";
+
+  if (weak.length) {
+    const sec = document.createElement("div");
+    sec.innerHTML = `<div class="review-group-title">Điểm yếu cần ôn · 약점 단어·표현 (${weak.length})</div>`;
+    const list = document.createElement("div");
+    list.className = "review-list";
+    weak.forEach((w) => {
+      const row = document.createElement("div");
+      row.className = "review-item";
+      const koText = w.ko || w.item || "";
+      row.innerHTML = `
+        <div class="review-item-text">
+          <div class="review-ko-row">
+            <span class="review-ko">${escapeHtml(koText)}</span>
+            <span class="review-freq">${Number(w.count || 1)}회</span>
+          </div>
+          ${w.vi ? `<div class="review-vi">${escapeHtml(w.vi)}</div>` : ""}
+        </div>
+        <div class="review-audio">
+          <button type="button" class="mini-audio-btn" data-slow="0" aria-label="듣기">🔊</button>
+          <button type="button" class="mini-audio-btn subtle" data-slow="1" aria-label="천천히 듣기">🐢</button>
+        </div>
+      `;
+      row.querySelector('[data-slow="0"]').addEventListener("click", () => speakTeacherText(koText, false));
+      row.querySelector('[data-slow="1"]').addEventListener("click", () => speakTeacherText(koText, true));
+      list.appendChild(row);
+    });
+    sec.appendChild(list);
+    body.appendChild(sec);
+  }
+
+  if (patterns.length) {
+    const sec = document.createElement("div");
+    sec.innerHTML = `<div class="review-group-title">Lỗi thường gặp · 반복 오류 패턴</div>`;
+    const wrap = document.createElement("div");
+    wrap.className = "review-tags";
+    patterns.forEach((p) => {
+      const tag = document.createElement("span");
+      tag.className = "review-tag is-pattern";
+      tag.textContent = `${p.pattern} (${p.count || 1}회)`;
+      wrap.appendChild(tag);
+    });
+    sec.appendChild(wrap);
+    body.appendChild(sec);
+  }
+
+  if (learned.length) {
+    const sec = document.createElement("div");
+    sec.innerHTML = `<div class="review-group-title">Từ mới đã dùng · 새로 익힌 단어</div>`;
+    const wrap = document.createElement("div");
+    wrap.className = "review-tags";
+    learned.slice(0, 12).forEach((w) => {
+      const tag = document.createElement("span");
+      tag.className = "review-tag";
+      tag.textContent = w.vi ? `${w.word} (${w.vi})` : w.word;
+      wrap.appendChild(tag);
+    });
+    sec.appendChild(wrap);
+    body.appendChild(sec);
   }
 }
 
@@ -465,6 +572,8 @@ function startCall(topic) {
   appState.activeTopic = topic;
   appState.messages = [];
   appState.busy = false;
+  appState.memoryProfile = recordTopicVisit(topic, appState.activeLevelId);
+  updateReviewBadge();
 
   $("home-screen").classList.add("hidden");
   $("call-screen").classList.remove("hidden");
@@ -473,11 +582,12 @@ function startCall(topic) {
   startCallTimer();
   renderUserEcho("");
 
+  const opening = buildOpeningWithMemory(topic, appState.memoryProfile);
   const openingMsg = {
     role: "teacher",
-    ko: topic.opening.ko,
-    roman: topic.opening.roman || romanizeKorean(topic.opening.ko),
-    vi: topic.opening.vi,
+    ko: opening.ko,
+    roman: opening.roman || romanizeKorean(opening.ko),
+    vi: opening.vi,
     correction: null,
   };
   appState.messages.push(openingMsg);
@@ -521,6 +631,7 @@ async function handleUserUtterance(spokenText) {
   const res = await requestTeacherReply({
     topic: appState.activeTopic,
     level: getLevelConfig(),
+    memoryProfile: appState.memoryProfile,
     history: historySnapshot,
     userMessage: clean,
     onSlow: () => {
@@ -552,6 +663,15 @@ async function handleUserUtterance(spokenText) {
     return;
   }
 
+  // 숨은 <<MEM>> 태그 및 교정 내용을 로컬 학습 메모리에 누적 (추가 LLM 호출 0%)
+  appState.memoryProfile = recordTurnMemory({
+    memPayload: res.memPayload,
+    correction: res.reply.correction,
+    topic: appState.activeTopic,
+    levelId: appState.activeLevelId,
+  });
+  updateReviewBadge();
+
   const teacherMsg = {
     role: "teacher",
     ko: res.reply.ko,
@@ -571,7 +691,8 @@ async function handleUserUtterance(spokenText) {
 function initRecognizer() {
   recognizer = createKoreanRecognizer({
     onStart: () => {
-      stopKoreanSpeech();
+      // ★ iOS Safari: rec.start() 이후 speechSynthesis.cancel()을 부르면 오디오 세션이 끊기므로
+      //   TTS 중단은 버튼 클릭 시 start() 호출 전에만 수행합니다.
       setTeacherState("listening");
       renderUserEcho("...", true);
     },
@@ -665,6 +786,9 @@ function bindEvents() {
     if (recognizer && recognizer.isActive && recognizer.isActive()) {
       recognizer.stop();
     } else if (recognizer) {
+      if ("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+        stopKoreanSpeech();
+      }
       recognizer.start();
     }
   });
@@ -697,6 +821,30 @@ function bindEvents() {
   });
   $("history-modal").addEventListener("click", (e) => {
     if (e.target === $("history-modal")) $("history-modal").classList.add("hidden");
+  });
+
+  // 복습 (학습 메모리) 모달
+  $("btn-review").addEventListener("click", () => {
+    renderReviewModal();
+    $("review-modal").classList.remove("hidden");
+  });
+  $("btn-close-review").addEventListener("click", () => {
+    stopKoreanSpeech();
+    $("review-modal").classList.add("hidden");
+  });
+  $("review-modal").addEventListener("click", (e) => {
+    if (e.target === $("review-modal")) {
+      stopKoreanSpeech();
+      $("review-modal").classList.add("hidden");
+    }
+  });
+  $("btn-clear-memory").addEventListener("click", () => {
+    const ok = window.confirm(
+      "저장된 약점 단어와 학습 메모리를 모두 초기화할까요?\nXóa toàn bộ bộ nhớ học tập trên thiết bị này?"
+    );
+    if (!ok) return;
+    appState.memoryProfile = clearMemoryProfile(appState.activeLevelId);
+    renderReviewModal();
   });
 
   // 프록시 설정 모달 (API 키 아님! 오직 Cloudflare Worker URL만 입력)
@@ -738,6 +886,7 @@ async function init() {
   initRecognizer();
   bindEvents();
   updateProxyBadge();
+  updateReviewBadge();
 
   try {
     const res = await fetch(APP_CONFIG.topicsUrl);

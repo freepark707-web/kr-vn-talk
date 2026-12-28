@@ -6,6 +6,11 @@
 
 import { APP_CONFIG } from "../config/app_config.js";
 import { romanizeKorean } from "./romanize.js";
+import {
+  buildMemoryPromptBlock,
+  extractMemoryFromRaw,
+  stripMemoryTags,
+} from "./memory.js";
 
 export function getActiveProxyUrl() {
   // 1) URL 파라미터 ?proxy=https://... (테스트 편의)
@@ -41,21 +46,25 @@ export function saveProxyUrl(url) {
 }
 
 function normalizeTeacherReply(rawObj, fallbackKo = "") {
-  const ko = String((rawObj && rawObj.ko) || fallbackKo || "").trim();
-  const vi = String((rawObj && rawObj.vi) || "").trim();
-  const roman = String((rawObj && rawObj.roman) || "").trim() || romanizeKorean(ko);
+  const ko = stripMemoryTags((rawObj && rawObj.ko) || fallbackKo || "");
+  const vi = stripMemoryTags((rawObj && rawObj.vi) || "");
+  const rawRoman = stripMemoryTags((rawObj && rawObj.roman) || "");
+  const isPlaceholderRoman =
+    !rawRoman ||
+    /eum-jeol-da-ni|lo-ma-ja|로마자|음절/i.test(rawRoman);
+  const roman = isPlaceholderRoman ? romanizeKorean(ko) : rawRoman;
 
   let correction = null;
   if (rawObj && rawObj.correction) {
     if (typeof rawObj.correction === "object") {
-      const nat = String(rawObj.correction.natural || "").trim();
-      const tipVi = String(rawObj.correction.tip_vi || "").trim();
-      const orig = String(rawObj.correction.original || "").trim();
+      const nat = stripMemoryTags(rawObj.correction.natural || "");
+      const tipVi = stripMemoryTags(rawObj.correction.tip_vi || "");
+      const orig = stripMemoryTags(rawObj.correction.original || "");
       if (nat || tipVi) {
         correction = { original: orig, natural: nat, tip_vi: tipVi };
       }
-    } else if (typeof rawObj.correction === "string" && rawObj.correction.trim()) {
-      correction = { original: "", natural: rawObj.correction.trim(), tip_vi: "" };
+    } else if (typeof rawObj.correction === "string" && stripMemoryTags(rawObj.correction)) {
+      correction = { original: "", natural: stripMemoryTags(rawObj.correction), tip_vi: "" };
     }
   }
 
@@ -161,7 +170,7 @@ function buildLocalDemoReply(topic, userText) {
   return normalizeTeacherReply(byTopic[topicId] || byTopic.greeting);
 }
 
-export async function requestTeacherReply({ topic, level, history, userMessage, onSlow }) {
+export async function requestTeacherReply({ topic, level, memoryProfile, history, userMessage, onSlow }) {
   const proxyUrl = getActiveProxyUrl();
 
   // 프록시 미연결 시 안전하게 체험 모드 응답 반환 (크래시 0%)
@@ -171,6 +180,7 @@ export async function requestTeacherReply({ topic, level, history, userMessage, 
       ok: true,
       mode: "demo",
       reply: buildLocalDemoReply(topic, userMessage),
+      memPayload: null,
     };
   }
 
@@ -193,11 +203,17 @@ export async function requestTeacherReply({ topic, level, history, userMessage, 
       level && level.systemPromptRule
         ? `\n[학습자 레벨 규칙 - ${level.labelKo} (${level.labelVi})]:\n${level.systemPromptRule}`
         : "";
+    const memoryBlock = buildMemoryPromptBlock(memoryProfile);
     const topicHint =
       topic && topic.contextKo
         ? `\n[현재 시작 주제]: ${topic.category_ko} (${topic.contextKo})`
         : "";
-    const composedSystemPrompt = `${APP_CONFIG.llm.systemPrompt}${levelBlock}${topicHint}`;
+    const composedSystemPrompt = [
+      APP_CONFIG.llm.systemPrompt,
+      levelBlock,
+      memoryBlock ? `\n${memoryBlock}` : "",
+      topicHint,
+    ].join("");
 
     const requestBody = isNotebookChatWorker
       ? {
@@ -246,10 +262,12 @@ export async function requestTeacherReply({ topic, level, history, userMessage, 
     const data = await res.json();
     // Worker 응답 형식 모두 지원: { reply }, { answer }(/notebook/chat), { content }(/chat), OpenAI choices
     if (data && data.reply && data.reply.ko) {
+      const { memPayload } = extractMemoryFromRaw(String(data.reply.ko));
       return {
         ok: true,
         mode: "proxy",
         reply: normalizeTeacherReply(data.reply),
+        memPayload: data.memPayload || memPayload,
       };
     }
     const rawContent =
@@ -258,7 +276,8 @@ export async function requestTeacherReply({ topic, level, history, userMessage, 
           data.content ||
           (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
       "";
-    const parsed = tryParseJsonReply(rawContent);
+    const { cleanText, memPayload } = extractMemoryFromRaw(rawContent);
+    const parsed = tryParseJsonReply(cleanText);
     if (!parsed || !parsed.ko) {
       return { ok: false, mode: "proxy", error: "empty_reply" };
     }
@@ -266,6 +285,7 @@ export async function requestTeacherReply({ topic, level, history, userMessage, 
       ok: true,
       mode: "proxy",
       reply: parsed,
+      memPayload,
     };
   } catch (err) {
     const isTimeout = err && err.name === "AbortError";
