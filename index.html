@@ -14,23 +14,33 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=1.2.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.3.0" />
 </head>
 <body>
-  <!-- ================= 1. 시작 화면 (주제 선택) ================= -->
+  <!-- ================= 1. 시작 화면 (레벨 + 주제 선택) ================= -->
   <section id="home-screen" class="home-screen">
     <header class="home-header">
       <div class="home-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <div>
           <h1>Trò Chuyện Tiếng Hàn</h1>
-          <p>한국어 영상통화 대화 · Sơ cấp 1</p>
+          <p id="home-brand-sub">한국어 영상통화 대화 · 초급1 (Sơ cấp 1)</p>
         </div>
       </div>
       <button id="btn-proxy-settings" type="button" class="chip-btn" title="Cloudflare Worker 프록시 주소 설정">
         <span id="home-mode-badge" class="mode-badge">연습 데모 · 프록시 미연결</span>
       </button>
     </header>
+
+    <!-- 내 수준 선택 (config/app_config.js에서 동적 생성) -->
+    <section class="level-section" aria-label="한국어 레벨 선택">
+      <div class="level-head">
+        <span class="section-label">Trình độ của bạn · 내 한국어 레벨</span>
+        <span id="level-current-pill" class="level-current-pill">초급1 · 0.9x</span>
+      </div>
+      <div id="level-chips" class="level-chips" role="radiogroup" aria-label="레벨"></div>
+      <p id="level-desc" class="level-desc"></p>
+    </section>
 
     <div class="home-hero">
       <div class="hero-avatar-wrap">
@@ -72,6 +82,7 @@
           <span id="call-timer" class="call-timer">00:00</span>
         </div>
         <div class="call-top-right">
+          <select id="call-level-select" class="glass-select" aria-label="통화 중 레벨 변경" title="레벨 변경 · Đổi trình độ"></select>
           <span id="call-mode-badge" class="mode-mini">Demo</span>
           <button id="btn-toggle-vi" type="button" class="glass-pill toggle-vi" title="베트남어 뜻 표시/숨기기">VN</button>
           <button id="btn-history" type="button" class="glass-ico-btn" title="대화 기록 · Lịch sử" aria-label="대화 기록">💬</button>
@@ -177,6 +188,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=1.2.0"></script>
+  <script type="module" src="./src/main.js?v=1.3.0"></script>
 </body>
 </html>

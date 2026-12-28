@@ -161,7 +161,7 @@ function buildLocalDemoReply(topic, userText) {
   return normalizeTeacherReply(byTopic[topicId] || byTopic.greeting);
 }
 
-export async function requestTeacherReply({ topic, history, userMessage, onSlow }) {
+export async function requestTeacherReply({ topic, level, history, userMessage, onSlow }) {
   const proxyUrl = getActiveProxyUrl();
 
   // 프록시 미연결 시 안전하게 체험 모드 응답 반환 (크래시 0%)
@@ -189,14 +189,19 @@ export async function requestTeacherReply({ topic, history, userMessage, onSlow 
       }));
 
     const isNotebookChatWorker = /\/notebook\/chat\/?(\?.*)?$/i.test(proxyUrl);
+    const levelBlock =
+      level && level.systemPromptRule
+        ? `\n[학습자 레벨 규칙 - ${level.labelKo} (${level.labelVi})]:\n${level.systemPromptRule}`
+        : "";
     const topicHint =
       topic && topic.contextKo
         ? `\n[현재 시작 주제]: ${topic.category_ko} (${topic.contextKo})`
         : "";
+    const composedSystemPrompt = `${APP_CONFIG.llm.systemPrompt}${levelBlock}${topicHint}`;
 
     const requestBody = isNotebookChatWorker
       ? {
-          sources_text: `${APP_CONFIG.llm.systemPrompt}${topicHint}`,
+          sources_text: composedSystemPrompt,
           history: trimmedHistory,
           question: userMessage,
         }
@@ -209,7 +214,14 @@ export async function requestTeacherReply({ topic, history, userMessage, onSlow 
                 contextKo: topic.contextKo,
               }
             : null,
-          systemPrompt: APP_CONFIG.llm.systemPrompt,
+          level: level
+            ? {
+                id: level.id,
+                labelKo: level.labelKo,
+                labelVi: level.labelVi,
+              }
+            : null,
+          systemPrompt: composedSystemPrompt,
           maxTokens: APP_CONFIG.llm.maxTokens,
           temperature: APP_CONFIG.llm.temperature,
           history: trimmedHistory,

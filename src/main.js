@@ -29,8 +29,11 @@ const STATE_LABELS = {
 const appState = {
   topics: [],
   activeTopic: null,
+  activeLevelId: APP_CONFIG.levels.defaultId,
   teacherState: "idle", // idle | listening | thinking | speaking
   showVi: APP_CONFIG.ui.showTranslationDefault,
+  viCompact: false,
+  showRoman: APP_CONFIG.ui.showRomanDefault,
   messages: [], // { role: 'teacher'|'user', ko?, vi?, roman?, correction?, text? }
   callSeconds: 0,
   callTimerId: null,
@@ -40,6 +43,130 @@ const appState = {
 };
 
 let recognizer = null;
+
+function getLevelConfig(levelId = appState.activeLevelId) {
+  const list = (APP_CONFIG.levels && APP_CONFIG.levels.items) || [];
+  return (
+    list.find((lv) => lv.id === levelId) ||
+    list.find((lv) => lv.id === APP_CONFIG.levels.defaultId) ||
+    list[0]
+  );
+}
+
+function loadSavedLevelId() {
+  try {
+    const saved = localStorage.getItem(APP_CONFIG.levels.storageKey);
+    if (saved && APP_CONFIG.levels.items.some((lv) => lv.id === saved)) {
+      return saved;
+    }
+  } catch (_e) {
+    /* ignore */
+  }
+  return APP_CONFIG.levels.defaultId;
+}
+
+function saveLevelId(levelId) {
+  try {
+    localStorage.setItem(APP_CONFIG.levels.storageKey, levelId);
+  } catch (_e) {
+    /* ignore */
+  }
+}
+
+function syncViToggleButton() {
+  const btn = $("btn-toggle-vi");
+  if (!btn) return;
+  btn.classList.toggle("is-off", !appState.showVi);
+}
+
+function renderLevelUi() {
+  const level = getLevelConfig();
+  if (!level) return;
+
+  const sub = $("home-brand-sub");
+  if (sub) {
+    sub.textContent = `한국어 영상통화 대화 · ${level.labelKo} (${level.labelVi})`;
+  }
+  const pill = $("level-current-pill");
+  if (pill) {
+    pill.textContent = `${level.labelKo} · ${Number(level.ttsRate).toFixed(1)}x`;
+  }
+  const desc = $("level-desc");
+  if (desc) {
+    desc.innerHTML = `${escapeHtml(level.descVi)}<span>${escapeHtml(level.descKo)}</span>`;
+  }
+
+  const chipsWrap = $("level-chips");
+  if (chipsWrap) {
+    chipsWrap.querySelectorAll(".level-chip").forEach((el) => {
+      const active = el.dataset.levelId === level.id;
+      el.classList.toggle("is-active", active);
+      el.setAttribute("aria-checked", String(active));
+    });
+  }
+
+  const sel = $("call-level-select");
+  if (sel && sel.value !== level.id) {
+    sel.value = level.id;
+  }
+}
+
+function buildLevelControls() {
+  const items = (APP_CONFIG.levels && APP_CONFIG.levels.items) || [];
+  const chipsWrap = $("level-chips");
+  if (chipsWrap) {
+    chipsWrap.innerHTML = "";
+    items.forEach((lv) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "level-chip";
+      btn.role = "radio";
+      btn.dataset.levelId = lv.id;
+      btn.innerHTML = `<strong>${escapeHtml(lv.labelKo)}</strong><small>${escapeHtml(lv.labelVi)}</small>`;
+      btn.addEventListener("click", () => applyLevel(lv.id, false));
+      chipsWrap.appendChild(btn);
+    });
+  }
+
+  const sel = $("call-level-select");
+  if (sel) {
+    sel.innerHTML = "";
+    items.forEach((lv) => {
+      const opt = document.createElement("option");
+      opt.value = lv.id;
+      opt.textContent = lv.labelKo;
+      sel.appendChild(opt);
+    });
+  }
+}
+
+function applyLevel(levelId, fromCallHeader = false) {
+  const level = getLevelConfig(levelId);
+  if (!level) return;
+
+  appState.activeLevelId = level.id;
+  appState.showRoman = Boolean(level.showRoman);
+  appState.viCompact = level.showVN === "compact";
+  appState.showVi = level.showVN === true || level.showVN === "compact";
+
+  saveLevelId(level.id);
+  renderLevelUi();
+  syncViToggleButton();
+
+  // 통화 중이면 현재 선생님 카드 표시(로마자·VN) 즉시 갱신 + 다음 응답부터 새 프롬프트 규칙 적용
+  const inCall = !$("call-screen").classList.contains("hidden");
+  if (inCall) {
+    const latest = getLatestTeacherMessage();
+    if (latest) renderLatestTeacherCard(latest);
+    if (fromCallHeader) {
+      showNotice(
+        `Đã đổi sang ${level.labelVi} (${Number(level.ttsRate).toFixed(1)}x) · áp dụng từ câu tiếp theo`,
+        `${level.labelKo} 레벨로 변경했어요 (속도 ${Number(level.ttsRate).toFixed(1)}x · 다음 대답부터 적용)`,
+        "info"
+      );
+    }
+  }
+}
 
 // Preload all 3 avatar keyframes so state transitions never flicker
 function preloadAvatars() {
@@ -182,9 +309,10 @@ function renderLatestTeacherCard(msg) {
 
   koEl.textContent = msg.ko || "";
   romEl.textContent = msg.roman || romanizeKorean(msg.ko || "");
-  romEl.classList.toggle("hidden", !APP_CONFIG.ui.showRomanDefault);
+  romEl.classList.toggle("hidden", !appState.showRoman);
 
   viEl.textContent = msg.vi || "";
+  viEl.classList.toggle("is-compact", appState.viCompact);
   viEl.classList.toggle("hidden", !appState.showVi || !msg.vi);
 
   if (msg.correction && (msg.correction.natural || msg.correction.tip_vi)) {
@@ -287,8 +415,10 @@ async function speakTeacherText(text, slow = false) {
   if (recognizer && recognizer.isActive && recognizer.isActive()) {
     recognizer.abort();
   }
+  const level = getLevelConfig();
   const result = await speakKorean(text, {
     slow,
+    baseRate: level ? level.ttsRate : APP_CONFIG.tts.normalRate,
     onStart: () => setTeacherState("speaking"),
     onEnd: () => {
       if (appState.teacherState === "speaking") {
@@ -390,6 +520,7 @@ async function handleUserUtterance(spokenText) {
 
   const res = await requestTeacherReply({
     topic: appState.activeTopic,
+    level: getLevelConfig(),
     history: historySnapshot,
     userMessage: clean,
     onSlow: () => {
@@ -506,9 +637,13 @@ function bindEvents() {
 
   $("btn-toggle-vi").addEventListener("click", () => {
     appState.showVi = !appState.showVi;
-    $("btn-toggle-vi").classList.toggle("is-off", !appState.showVi);
+    syncViToggleButton();
     const latest = getLatestTeacherMessage();
     if (latest) renderLatestTeacherCard(latest);
+  });
+
+  $("call-level-select").addEventListener("change", (e) => {
+    applyLevel(e.target.value, true);
   });
 
   $("btn-mic").addEventListener("click", () => {
@@ -598,6 +733,8 @@ function bindEvents() {
 async function init() {
   bindFirstGestureUnlock();
   preloadAvatars();
+  buildLevelControls();
+  applyLevel(loadSavedLevelId(), false);
   initRecognizer();
   bindEvents();
   updateProxyBadge();

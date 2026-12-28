@@ -122,9 +122,94 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 14px 16px;
+  padding: 13px 15px;
   box-shadow: var(--shadow);
-  margin-bottom: 20px;
+  margin-bottom: 16px;
+}
+
+/* ==================== 레벨 선택 (시작화면) ==================== */
+.level-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 11px 13px 10px;
+  margin-bottom: 14px;
+}
+
+.level-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.level-head .section-label {
+  margin: 0;
+}
+
+.level-current-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--sage-dark);
+  background: var(--sage-soft);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.level-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.level-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  border-radius: 11px;
+  padding: 7px 4px;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.level-chip strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.level-chip small {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.level-chip.is-active {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(36, 89, 71, 0.22);
+}
+
+.level-chip.is-active small {
+  opacity: 0.92;
+}
+
+.level-desc {
+  margin: 8px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--ink-muted);
+}
+
+.level-desc span {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-subtle);
 }
 
 .hero-avatar-wrap {
@@ -443,7 +528,8 @@ body {
 .call-top-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .glass-pill,
@@ -453,22 +539,54 @@ body {
   -webkit-backdrop-filter: blur(8px);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .glass-pill {
-  padding: 5px 10px;
+  padding: 5px 9px;
+  max-width: 122px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.glass-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(20, 26, 23, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 5px 19px 5px 9px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, #fff 50%),
+    linear-gradient(135deg, #fff 50%, transparent 50%);
+  background-position: calc(100% - 10px) 50%, calc(100% - 6px) 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.glass-select option {
+  background: #1e2421;
+  color: #fff;
 }
 
 .glass-ico-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
   cursor: pointer;
   padding: 0;
+  flex-shrink: 0;
 }
 
 .toggle-vi {
@@ -482,19 +600,21 @@ body {
 
 .call-timer {
   color: rgba(255, 255, 255, 0.92);
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
 }
 
 .mode-mini {
   font-size: 10px;
   font-weight: 700;
-  padding: 3px 7px;
+  padding: 3px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.22);
   color: #fff;
+  white-space: nowrap;
 }
 
 .mode-mini.is-live {
@@ -690,6 +810,13 @@ body {
   line-height: 1.45;
   padding-top: 6px;
   border-top: 1px dashed var(--border);
+}
+
+.t-vi.is-compact {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-subtle);
+  padding-top: 4px;
 }
 
 .t-correction {

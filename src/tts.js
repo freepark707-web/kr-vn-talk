@@ -16,12 +16,16 @@ let speechSynthUnlocked = false;
 let speakToken = 0;
 let pendingDone = null;
 
-// kr-vn-tutor/app.js L595~603 발췌 (속도 계산 + iOS 보정, config 연동)
-export function getTtsRate(slow = false) {
+// kr-vn-tutor/app.js L595~603 발췌 (레벨별 기본 속도 + 천천히 배율 + iOS 보정)
+export function getTtsRate(slow = false, baseRate = null) {
   const cfg = APP_CONFIG.tts;
+  const normal =
+    typeof baseRate === "number" && Number.isFinite(baseRate) && baseRate > 0
+      ? baseRate
+      : cfg.normalRate;
   const base = slow
-    ? Math.max(cfg.minSlowRate, Number((cfg.normalRate * cfg.slowMultiplier).toFixed(2)))
-    : cfg.normalRate;
+    ? Math.max(cfg.minSlowRate, Number((normal * cfg.slowMultiplier).toFixed(2)))
+    : Number(normal.toFixed(2));
   return IS_IOS
     ? Math.max(cfg.minIosRate, Number((base * cfg.iosRateFactor).toFixed(2)))
     : base;
@@ -116,7 +120,7 @@ export function stopKoreanSpeech() {
 }
 
 // kr-vn-tutor/app.js L793~842 발췌 (단일 청크 발화 + Android 40ms 딜레이 / iOS 동기 실행)
-function speakSingleChunk(chunk, slow, myToken) {
+function speakSingleChunk(chunk, slow, baseRate, myToken) {
   return new Promise((resolve) => {
     if (!chunk || !isTtsSupported() || myToken !== speakToken) {
       resolve(false);
@@ -153,7 +157,7 @@ function speakSingleChunk(chunk, slow, myToken) {
           /* ignore incompatible voice object */
         }
       }
-      utter.rate = getTtsRate(slow);
+      utter.rate = getTtsRate(slow, baseRate);
       utter.pitch = APP_CONFIG.tts.pitch;
       utter.volume = APP_CONFIG.tts.volume;
       utter.onend = () => done(true);
@@ -183,7 +187,7 @@ function speakSingleChunk(chunk, slow, myToken) {
   });
 }
 
-export async function speakKorean(text, { slow = false, onStart, onEnd } = {}) {
+export async function speakKorean(text, { slow = false, baseRate = null, onStart, onEnd } = {}) {
   stopKoreanSpeech();
   const chunks = splitTtsChunks(text);
   if (!chunks.length || !isTtsSupported()) {
@@ -202,7 +206,7 @@ export async function speakKorean(text, { slow = false, onStart, onEnd } = {}) {
       ok = false;
       break;
     }
-    const res = await speakSingleChunk(chunk, slow, myToken);
+    const res = await speakSingleChunk(chunk, slow, baseRate, myToken);
     if (!res) {
       ok = false;
       break;
