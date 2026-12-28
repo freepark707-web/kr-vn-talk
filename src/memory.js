@@ -1,18 +1,28 @@
 // ============================================================================
-// 🧠 src/memory.js — 로컬 전용 학습 메모리 (약점 단어 · 반복 오류 · 최근 주제)
+// 🧠 src/memory.js — 방향별 로컬 전용 학습 메모리 (베→한 / 한→베 완전 분리)
 // ★ 프라이버시: 서버 저장/전송 0% — 오직 이 기기의 localStorage에만 누적됩니다.
 // ★ 추가 LLM 호출 0% — 선생님 응답에 붙은 숨은 <<MEM>>...<<END>> 태그를 파싱·제거.
 // ============================================================================
 
 import { APP_CONFIG } from "../config/app_config.js";
 import { romanizeKorean } from "./romanize.js";
+import { viPhraseToHanoiHangul } from "./viet_tone.js";
 
 function escapeRegExp(str) {
   return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function createEmptyProfile(defaultLevel = APP_CONFIG.levels.defaultId) {
+function getStorageKey(directionId = "vi_to_ko") {
+  const dirs = APP_CONFIG.directions && APP_CONFIG.directions.items;
+  if (dirs && dirs[directionId] && dirs[directionId].memoryStorageKey) {
+    return dirs[directionId].memoryStorageKey;
+  }
+  return APP_CONFIG.memory.storageKey;
+}
+
+function createEmptyProfile(defaultLevel = APP_CONFIG.levels.defaultId, directionId = "vi_to_ko") {
   return {
+    direction: directionId,
     weakItems: [],     // [{ item, ko, vi, count, lastSeen }]
     errorPatterns: [], // [{ pattern, count, lastSeen }]
     recentTopics: [],  // [{ id, labelKo, labelVi, lastSeen }]
@@ -22,14 +32,17 @@ function createEmptyProfile(defaultLevel = APP_CONFIG.levels.defaultId) {
   };
 }
 
-export function loadMemoryProfile() {
-  const key = APP_CONFIG.memory.storageKey;
+export function loadMemoryProfile(directionId = "vi_to_ko") {
+  const key = getStorageKey(directionId);
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return createEmptyProfile();
+    if (!raw) return createEmptyProfile(APP_CONFIG.levels.defaultId, directionId);
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return createEmptyProfile();
+    if (!parsed || typeof parsed !== "object") {
+      return createEmptyProfile(APP_CONFIG.levels.defaultId, directionId);
+    }
     return {
+      direction: directionId,
       weakItems: Array.isArray(parsed.weakItems) ? parsed.weakItems : [],
       errorPatterns: Array.isArray(parsed.errorPatterns) ? parsed.errorPatterns : [],
       recentTopics: Array.isArray(parsed.recentTopics) ? parsed.recentTopics : [],
@@ -38,15 +51,16 @@ export function loadMemoryProfile() {
       updatedAt: parsed.updatedAt || null,
     };
   } catch (_e) {
-    return createEmptyProfile();
+    return createEmptyProfile(APP_CONFIG.levels.defaultId, directionId);
   }
 }
 
-export function saveMemoryProfile(profile) {
-  const key = APP_CONFIG.memory.storageKey;
+export function saveMemoryProfile(profile, directionId = "vi_to_ko") {
+  const key = getStorageKey(directionId);
   try {
     const next = {
       ...profile,
+      direction: directionId,
       updatedAt: new Date().toISOString(),
     };
     localStorage.setItem(key, JSON.stringify(next));
@@ -56,17 +70,16 @@ export function saveMemoryProfile(profile) {
   }
 }
 
-export function clearMemoryProfile(currentLevelId) {
-  const key = APP_CONFIG.memory.storageKey;
+export function clearMemoryProfile(currentLevelId, directionId = "vi_to_ko") {
+  const key = getStorageKey(directionId);
   try {
     localStorage.removeItem(key);
   } catch (_e) {
     /* ignore */
   }
-  return createEmptyProfile(currentLevelId || APP_CONFIG.levels.defaultId);
+  return createEmptyProfile(currentLevelId || APP_CONFIG.levels.defaultId, directionId);
 }
 
-// 화면/TTS로 숨은 메모리 태그가 절대 새어나오지 않도록 완전 제거
 export function stripMemoryTags(text) {
   const s = String(text || "");
   if (!s) return "";
@@ -80,7 +93,6 @@ export function stripMemoryTags(text) {
     .trim();
 }
 
-// 원문에서 <<MEM>>{...}<<END>> 추출 + 태그가 제거된 본문 반환 (파싱 실패해도 크래시 0%)
 export function extractMemoryFromRaw(rawText) {
   const raw = String(rawText || "");
   const start = escapeRegExp(APP_CONFIG.memory.tagStart);
@@ -123,8 +135,7 @@ function upsertWeakItem(list, entry, nowIso) {
   if (typeof entry === "string") {
     const clean = stripMemoryTags(entry).trim();
     if (!clean) return;
-    // "단어:편의점" 또는 "편의점 (cửa hàng tiện lợi)" 형태 파싱 지원
-    const prefixCleaned = clean.replace(/^(단어|표현|문법|어미|조사)\s*:\s*/i, "").trim();
+    const prefixCleaned = clean.replace(/^(단어|표현|문법|어미|조사|성조|발음)\s*:\s*/i, "").trim();
     const parenMatch = prefixCleaned.match(/^(.+?)\s*\(([^)]+)\)$/);
     if (parenMatch) {
       ko = parenMatch[1].trim();
@@ -176,9 +187,9 @@ function upsertLearnedWord(list, entry, nowIso) {
   const word =
     typeof entry === "string"
       ? stripMemoryTags(entry).trim()
-      : stripMemoryTags((entry && (entry.ko || entry.word)) || "").trim();
+      : stripMemoryTags((entry && (entry.ko || entry.vi || entry.word)) || "").trim();
   const vi =
-    entry && typeof entry === "object" ? stripMemoryTags(entry.vi || "").trim() : "";
+    entry && typeof entry === "object" ? stripMemoryTags(entry.vi || entry.meaning || "").trim() : "";
   if (!word) return;
   const key = normalizeKey(word);
   const existing = list.find((w) => normalizeKey(w.word) === key);
@@ -191,8 +202,8 @@ function upsertLearnedWord(list, entry, nowIso) {
   }
 }
 
-export function recordTopicVisit(topic, levelId) {
-  const profile = loadMemoryProfile();
+export function recordTopicVisit(topic, levelId, directionId = "vi_to_ko") {
+  const profile = loadMemoryProfile(directionId);
   const nowIso = new Date().toISOString();
   if (levelId) profile.level = levelId;
   if (topic && topic.id) {
@@ -205,12 +216,11 @@ export function recordTopicVisit(topic, levelId) {
     });
     profile.recentTopics = profile.recentTopics.slice(0, APP_CONFIG.memory.maxRecentTopics);
   }
-  return saveMemoryProfile(profile);
+  return saveMemoryProfile(profile, directionId);
 }
 
-// 대화 1턴이 끝날 때 숨은 <<MEM>> 태그 + 교정(correction) 정보를 로컬 프로필에 누적
-export function recordTurnMemory({ memPayload, correction, topic, levelId }) {
-  const profile = loadMemoryProfile();
+export function recordTurnMemory({ memPayload, correction, topic, levelId, directionId = "vi_to_ko" }) {
+  const profile = loadMemoryProfile(directionId);
   const nowIso = new Date().toISOString();
   if (levelId) profile.level = levelId;
 
@@ -219,7 +229,7 @@ export function recordTurnMemory({ memPayload, correction, topic, levelId }) {
     const weakList = Array.isArray(memPayload.weak) ? memPayload.weak : [];
     weakList.forEach((entry) => {
       const text = typeof entry === "string" ? entry : (entry && (entry.item || entry.ko)) || "";
-      if (/^(어미|조사|문법|시제|패턴)/.test(String(text).trim())) {
+      if (/^(어미|조사|문법|시제|패턴|성조)/.test(String(text).trim())) {
         upsertErrorPattern(profile.errorPatterns, text, nowIso);
       } else {
         upsertWeakItem(profile.weakItems, entry, nowIso);
@@ -250,14 +260,13 @@ export function recordTurnMemory({ memPayload, correction, topic, levelId }) {
     }
   }
 
-  // 보조 캡처: 태그에 약점이 빠져도 선생님이 교정(correction)해 준 표현이 있으면 자동 누적
   if (!addedWeakFromTag && correction && correction.natural) {
     upsertWeakItem(
       profile.weakItems,
       {
         item: correction.natural,
         ko: correction.natural,
-        vi: correction.tip_vi || "",
+        vi: correction.tip || correction.tip_vi || correction.tip_ko || "",
       },
       nowIso
     );
@@ -272,7 +281,6 @@ export function recordTurnMemory({ memPayload, correction, topic, levelId }) {
     });
   }
 
-  // 자주 틀린 항목이 위로 오도록 정렬 (count DESC -> lastSeen DESC)
   const sortByFreq = (a, b) =>
     (b.count || 0) - (a.count || 0) ||
     String(b.lastSeen || "").localeCompare(String(a.lastSeen || ""));
@@ -286,11 +294,10 @@ export function recordTurnMemory({ memPayload, correction, topic, levelId }) {
   profile.recentTopics = profile.recentTopics.slice(0, APP_CONFIG.memory.maxRecentTopics);
   profile.learnedWords = profile.learnedWords.slice(0, APP_CONFIG.memory.maxLearnedWords);
 
-  return saveMemoryProfile(profile);
+  return saveMemoryProfile(profile, directionId);
 }
 
-// 시스템 프롬프트 주입용 요약 블록 (쌓인 약점이 없으면 빈 문자열)
-export function buildMemoryPromptBlock(profile) {
+export function buildMemoryPromptBlock(profile, directionId = "vi_to_ko") {
   if (!profile) return "";
   const cfg = APP_CONFIG.memory;
   const topWeak = (profile.weakItems || []).slice(0, cfg.promptTopWeakCount);
@@ -300,7 +307,7 @@ export function buildMemoryPromptBlock(profile) {
   if (!topWeak.length && !topPatterns.length) return "";
 
   const lines = [
-    "[학습자 누적 메모리 — 대화 중 자연스럽게 1개 정도 복습을 유도하세요 (억지스럽지 않게)]:",
+    `[학습자 누적 메모리 (${directionId === "ko_to_vi" ? "한→베" : "베→한"}) — 대화 중 자연스럽게 1개 정도 복습을 유도하세요]:`,
   ];
   if (topWeak.length) {
     const formatted = topWeak
@@ -316,14 +323,58 @@ export function buildMemoryPromptBlock(profile) {
     lines.push(`- 최근 다룬 주제: ${recent.map((r) => r.labelKo).join(", ")}`);
   }
   lines.push(
-    "- 활용법: 대화 흐름에 맞을 때 '지난번에 ~ 표현을 연습했었죠? 오늘 한번 써 볼까요?'처럼 가볍게 격려하며 복습 기회를 주세요."
+    directionId === "ko_to_vi"
+      ? "- 활용법: 대화 흐름에 맞을 때 지난번에 어려워한 베트남어 표현이나 성조를 부드럽게 다시 써 보게 격려하세요."
+      : "- 활용법: 대화 흐름에 맞을 때 '지난번에 ~ 표현을 연습했었죠? 오늘 한번 써 볼까요?'처럼 가볍게 격려하며 복습 기회를 주세요."
   );
   return lines.join("\n");
 }
 
-// 대화 시작 인사말에 가장 자주 틀린 약점 1개를 가볍고 자연스럽게 반영
-export function buildOpeningWithMemory(topic, profile) {
-  const base = topic && topic.opening ? topic.opening : { ko: "안녕하세요!", roman: "an-nyeong-ha-se-yo!", vi: "Xin chào!" };
+export function buildOpeningWithMemory(topic, profile, directionId = "vi_to_ko") {
+  const isKoToVi = directionId === "ko_to_vi";
+
+  if (isKoToVi) {
+    const base = (topic && topic.opening_ko_to_vi) || {
+      vi: "Xin chào! Hôm nay bạn có khỏe không?",
+      vi_pron_ko: "신 짜오! 홈 나이 반 꼬 코에 콩?",
+      ko: "안녕하세요! 오늘 잘 지내요?",
+    };
+    if (
+      !APP_CONFIG.memory.greetingMentionEnabled ||
+      !profile ||
+      !Array.isArray(profile.weakItems) ||
+      !profile.weakItems.length
+    ) {
+      return {
+        target: base.vi,
+        pron: base.vi_pron_ko || viPhraseToHanoiHangul(base.vi),
+        translation: base.ko,
+      };
+    }
+    const top = profile.weakItems[0];
+    const expr = String(top.ko || top.item || "").trim();
+    if (!expr || expr.length > 28) {
+      return {
+        target: base.vi,
+        pron: base.vi_pron_ko || viPhraseToHanoiHangul(base.vi),
+        translation: base.ko,
+      };
+    }
+    const vi = `Xin chào! Lần trước bạn đã luyện '${expr}' đúng không? Hôm nay thử nói lại nhé!`;
+    const ko = `안녕하세요! 지난번에 '${expr}' 표현을 연습했죠? 오늘 편하게 한번 다시 말해 볼까요?`;
+    return {
+      target: vi,
+      pron: viPhraseToHanoiHangul(vi),
+      translation: ko,
+    };
+  }
+
+  // vi_to_ko (기존 지연 선생님)
+  const base = (topic && topic.opening) || {
+    ko: "안녕하세요!",
+    roman: "an-nyeong-ha-se-yo!",
+    vi: "Xin chào!",
+  };
   if (
     !APP_CONFIG.memory.greetingMentionEnabled ||
     !profile ||
@@ -331,9 +382,9 @@ export function buildOpeningWithMemory(topic, profile) {
     !profile.weakItems.length
   ) {
     return {
-      ko: base.ko,
-      roman: base.roman || romanizeKorean(base.ko),
-      vi: base.vi,
+      target: base.ko,
+      pron: base.roman || romanizeKorean(base.ko),
+      translation: base.vi,
     };
   }
 
@@ -341,15 +392,17 @@ export function buildOpeningWithMemory(topic, profile) {
   const targetExpr = String(top.ko || top.item || "").trim();
   if (!targetExpr || targetExpr.length > 26) {
     return {
-      ko: base.ko,
-      roman: base.roman || romanizeKorean(base.ko),
-      vi: base.vi,
+      target: base.ko,
+      pron: base.roman || romanizeKorean(base.ko),
+      translation: base.vi,
     };
   }
 
   const ko = `안녕하세요! 지난번에 '${targetExpr}' 표현을 연습했었죠? 오늘 편하게 한번 써 볼까요?`;
   const vi = `Xin chào! Lần trước bạn đã luyện '${targetExpr}' đúng không? Hôm nay thử dùng thoải mái nhé!`;
-  const roman = romanizeKorean(ko);
-
-  return { ko, roman, vi };
+  return {
+    target: ko,
+    pron: romanizeKorean(ko),
+    translation: vi,
+  };
 }

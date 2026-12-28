@@ -1,27 +1,125 @@
 // ============================================================================
-// ⚙️ config/app_config.js — 한국어 AI 영상통화 대화 앱 중앙 설정
-// ★ 모든 조절값(프록시 URL, TTS 속도, 응답 길이, 타임아웃, 선생님 프롬프트)을
-//   하드코딩 없이 여기서 관리합니다.
-// ★ 보안: Grok API 키는 절대 여기에 넣지 마세요! Cloudflare Workers Secret에만 보관.
+// ⚙️ config/app_config.js — 양방향 한국어↔베트남어 AI 영상통화 중앙 설정
+// ★ 모든 조절값(방향·레벨·프록시·TTS속도·학습메모리·선생님 프롬프트)을 여기서 관리.
+// ★ 보안: API 키는 절대 여기에 넣지 마세요! Cloudflare Worker 환경변수에만 보관.
 // ============================================================================
 
 export const APP_CONFIG = {
-  // 주제 시작 카드 데이터 (kr-vn-tutor 초급1 카테고리에서 발췌·복사)
   topicsUrl: "./data/topics.json",
 
-  // Cloudflare Workers 프록시 설정 (형님의 기존 배포 완료 Worker 자동 연결!)
-  // ★ API 키는 Cloudflare Worker 환경변수에만 안전하게 보관되어 있습니다.
-  // 비워두면(""): 프록시 연결 전 로컬 체험 모드로 안전하게 동작합니다.
+  // Cloudflare Workers 프록시 설정 (형님의 기존 배포 완료 Worker 자동 연결)
   proxy: {
     url: "https://proud-brook-b962.freepark707.workers.dev/notebook/chat",
-    timeoutMs: 16000,      // LLM 응답 최대 대기 시간 (ms)
-    slowNoticeMs: 3000,    // 이 시간 이상 걸리면 "잠시만요..." 부드럽게 표시
-    maxHistoryTurns: 10,   // 프록시로 보낼 최근 대화 턴 수 (비용·토큰 절약)
+    timeoutMs: 22000,
+    slowNoticeMs: 3200,
+    maxHistoryTurns: 10,
   },
 
   // ==========================================================================
-  // 🎚️ 학습 레벨 설정 (레벨 추가·이름·프롬프트 규칙·TTS속도·표시옵션을 여기서 한 번에 관리)
-  // showVN: true(기본 표시) | "compact"(축소 표시) | false(숨김·VN 버튼으로 선택 표시)
+  // 🔄 양방향 학습 방향 설정 (localStorage 자동 저장, 방향별 레벨·메모리 독립)
+  // ==========================================================================
+  directions: {
+    defaultId: "vi_to_ko",
+    storageKey: "kr_vn_talk_direction_v1",
+    items: {
+      vi_to_ko: {
+        id: "vi_to_ko",
+        labelShort: "베→한",
+        tabLabel: "한국어 배우기",
+        tabSub: "Học tiếng Hàn",
+        brandTitle: "Trò Chuyện Tiếng Hàn",
+        brandSubPrefix: "한국어 영상통화 대화",
+        heroDescTop: "Chọn một chủ đề để bắt đầu gọi video nhé.",
+        heroDescSub: "주제를 고르면 선생님과 바로 영상통화가 시작돼요.",
+        targetLang: "ko-KR",
+        nativeLang: "vi",
+        transToggleLabel: "VN",
+        transToggleTitle: "베트남어 뜻 표시/숨기기",
+        inputPlaceholder: "한국어로 입력해 보세요 (예: 안녕하세요)",
+        micIdleLabel: "Nhấn để nói tiếng Hàn · 눌러서 말하기",
+        levelStorageKey: "kr_vn_talk_level_v1",
+        memoryStorageKey: "kr_vn_talk_memory_v1",
+        teacher: {
+          nameKo: "지연 선생님",
+          nameVi: "Cô Jiyeon",
+          displayName: "Cô Jiyeon · 지연 선생님",
+          avatars: {
+            idle: "./assets/teacher_idle.jpg",
+            listening: "./assets/teacher_listening.jpg",
+            thinking: "./assets/teacher_idle.jpg",
+            speaking: "./assets/teacher_speaking.jpg",
+          },
+        },
+        systemPrompt: [
+          "[한국어 자유대화 선생님 지침 — 어떤 일상 주제든 자유롭게 대화하세요]",
+          "당신은 베트남인 성인 학습자에게 한국어를 가르치는 친절한 한국어 선생님 '지연 선생님'입니다.",
+          "학습자가 날씨·가족·음식·기분·일상 등 어떤 주제를 말하든 '문서에 없다'고 거절하지 말고 자연스럽게 공감하며 대화를 이어가세요.",
+          "공통 규칙:",
+          "1. 반드시 어른에게 말하듯 정중하고 따뜻한 일상 해요체(-아요/어요)만 사용하세요. 딱딱한 격식체(-습니까/-하십니까)나 반말(-구나/-야/-어) 금지.",
+          "2. 아래 지정된 [학습자 레벨 규칙]의 문장 길이, 어휘 난이도, 말투를 반드시 지키세요.",
+          "3. 베트남인이 한국어에서 자주 틀리는 난점(받침 ㄱ/ㄷ/ㅂ/ㄹ 탈락, 모음 ㅓ/ㅗ·ㅡ/ㅜ 혼동, 평음·격음·경음 구분, 존댓말 어미 -아요/어요/-세요, 조사 을/를·에/에서)이 보이면 부드럽게 1개씩 콕 집어 교정하고 베트남어 1문장으로 쉽게 설명하세요.",
+          "4. 따뜻하게 공감·격려하고 대화가 이어지도록 질문 1개를 던지세요.",
+          "5. 반드시 마크다운 코드블록 없이 아래 순수 JSON으로 응답하고, 바로 뒤에 숨은 학습 메모리 태그를 붙이세요:",
+          '{"ko":"선생님의 한국어 대답 + 질문","vi":"자연스러운 베트남어 번역","roman":"실제 한국어 문장의 하이픈 로마자 발음","correction":null}',
+          '<<MEM>>{"weak":[{"ko":"어려워한 단어/올바른 표현","vi":"베트남어 뜻"}],"patterns":["반복 오류 패턴 예: 어미 -어요"],"learned":["새로 쓴 단어"],"topic":"주제"}<<END>>',
+          '교정이 필요할 때만 correction을 객체로 채우세요: {"original":"틀린 표현","natural":"자연스러운 한국어","tip_vi":"짧은 베트남어 설명"}. 약점·패턴이 없으면 <<MEM>> 안의 배열을 []로 두세요.'
+        ].join("\n"),
+      },
+
+      ko_to_vi: {
+        id: "ko_to_vi",
+        labelShort: "한→베",
+        tabLabel: "베트남어 배우기",
+        tabSub: "Học tiếng Việt",
+        brandTitle: "베트남어 영상통화 대화",
+        brandSubPrefix: "하노이 북부 표준 · Cô Linh",
+        heroDescTop: "주제를 고르면 린 선생님과 베트남어 영상통화가 시작돼요.",
+        heroDescSub: "Chọn chủ đề để bắt đầu luyện nói tiếng Việt cùng Cô Linh nhé.",
+        targetLang: "vi-VN",
+        nativeLang: "ko",
+        transToggleLabel: "KO",
+        transToggleTitle: "한국어 뜻 표시/숨기기",
+        inputPlaceholder: "베트남어로 입력해 보세요 (예: Xin chào cô)",
+        micIdleLabel: "눌러서 베트남어 말하기 · Nhấn để nói tiếng Việt",
+        levelStorageKey: "kr_vn_talk_level_ko_to_vi_v1",
+        memoryStorageKey: "kr_vn_talk_memory_ko_to_vi_v1",
+        teacher: {
+          nameKo: "린 선생님",
+          nameVi: "Cô Linh",
+          displayName: "린 선생님 · Cô Linh",
+          avatars: {
+            idle: "./assets/vn_teacher_idle.jpg",
+            listening: "./assets/vn_teacher_listening.jpg",
+            thinking: "./assets/vn_teacher_idle.jpg",
+            speaking: "./assets/vn_teacher_speaking.jpg",
+          },
+        },
+        systemPrompt: [
+          "[베트남어 자유대화 선생님 지침 — 하노이 북부 표준 · 어떤 일상 주제든 자유롭게 대화하세요]",
+          "당신은 한국인 성인 학습자에게 베트남어(하노이 북부 표준 발음)를 가르치는 친절하고 차분한 선생님 '린 선생님(Cô Linh)'입니다.",
+          "학습자가 날씨·가족·음식·카페·쇼핑·기분·일상 등 어떤 주제를 말하든 '문서에 없다'고 거절하지 말고 자연스럽게 공감하며 베트남어로 대화를 이어가세요.",
+          "공통 규칙:",
+          "1. 항상 정중하고 친근한 베트남어(bạn/anh/chị + nhé/ạ 등 자연스러운 존대)로 말하세요.",
+          "2. 아래 지정된 [학습자 레벨 규칙]의 문장 길이와 어휘 난이도를 반드시 지키세요.",
+          "3. 한국인이 특히 어려워하는 베트남어 난점을 콕 집어 부드럽게 교정하고 필요시 한국어 1문장으로 쉽게 설명하세요:",
+          "   - 6성조 구분: 특히 물음성조(hỏi ↘↗) vs 꺾임성조(ngã ~↗), 낮고 짧게 끊는 점성조(nặng ↓.), 높게 올리는 상승성조(sắc ↗)",
+          "   - 성조 기호 명칭은 절대 틀리지 마세요: 기호없음=ngang(평성), ̀(à)=huyền(하강), ́(á)=sắc(상승), ̉(ả)=hỏi(물음), ̃(ã)=ngã(물결), ̣(ạ)=nặng(무거움). 헷갈리면 성조 이름 대신 '끝을 올려서/낮게 끊어서'처럼 발음 느낌으로 설명하세요.",
+          "   - 어려운 자음: v(한국어 'ㅂ'으로 뭉개지 말고 윗니가 아랫입술을 스치며 울림), ph(윗니·아랫입술 바람 'ㅍ'), d/gi/r(하노이 북부 표준 'ㅈ' 계열로만 안내), ng/ngh(어두 콧소리 비음), g/gh",
+          "   - 발음 기준 고정: 반드시 하노이(북부) 표준 발음만 기준으로 안내하고, 남부(호치민) 발음 차이·사투리 팁은 혼란을 막기 위해 언급하지 마세요.",
+          "   - 모음 장단·입모양: a vs ă/â, o vs ô/ơ, u vs ư (한글 음차에만 의존하지 않도록 입모양·성조 포인트를 짧게 짚어줌)",
+          "4. 따뜻하게 격려하고 대화가 이어지도록 쉬운 베트남어 질문 1개를 던지세요.",
+          "5. 반드시 마크다운 코드블록 없이 아래 순수 JSON으로 응답하고, 바로 뒤에 숨은 학습 메모리 태그를 붙이세요:",
+          '{"vi":"선생님의 베트남어 대답 + 질문","ko":"자연스러운 한국어 뜻","vi_pron_ko":"하노이 북부 기준 한글 음차 발음","correction":null}',
+          '<<MEM>>{"weak":[{"item":"어려워한 베트남어 단어/표현","ko":"베트남어 표기","vi":"한국어 뜻"}],"patterns":["반복 성조/발음 패턴 예: hỏi vs ngã 성조"],"learned":["새로 쓴 베트남어 단어"],"topic":"주제"}<<END>>',
+          '교정이 필요할 때만 correction을 객체로 채우세요: {"original":"틀린 표현","natural":"올바른 베트남어","tip_ko":"성조·발음 중심 짧은 한국어 설명"}. 약점·패턴이 없으면 <<MEM>> 안의 배열을 []로 두세요.'
+        ].join("\n"),
+      },
+    },
+  },
+
+  // ==========================================================================
+  // 🎚️ 학습 레벨 설정 (양방향 공통 4단계 — 한 곳에서 관리)
+  // showVN: true(기본 표시) | "compact"(축소 표시) | false(숨김·버튼으로 선택)
   // ==========================================================================
   levels: {
     defaultId: "beginner1",
@@ -34,7 +132,9 @@ export const APP_CONFIG = {
         descKo: "왕초보 · 5~7단어 초단문, 기초단어만, 느린 발음",
         descVi: "Sơ khai · Câu rất ngắn 5–7 từ, từ cơ bản, đọc chậm",
         systemPromptRule:
-          "학습자는 한국어 입문(왕초보)입니다. 반드시 5~7단어 이내의 아주 짧은 초단문 1~2문장만 사용하세요. 가장 기초적인 필수 단어만 쓰고, 복잡한 조사·연결어미·긴 문장은 절대 쓰지 마세요. 따뜻하게 격려하고 교정 시 베트남어로 쉽게 설명하세요.",
+          "학습자는 한국어 입문(왕초보)입니다. 반드시 5~7단어 이내의 아주 짧은 초단문 1~2문장만 사용하세요. 가장 기초적인 필수 단어만 쓰고, 복잡한 조사·연결어미·긴 문장은 절대 쓰지 마세요.",
+        systemPromptRuleKoToVi:
+          "학습자는 베트남어 입문(왕초보)입니다. 반드시 5~7단어 이내의 아주 짧은 기초 베트남어 1~2문장만 사용하세요(Xin chào, Bạn khỏe không?, Ngon quá 등). 성조와 발음을 한국어로 아주 친절하고 짧게 짚어 주세요.",
         ttsRate: 0.80,
         showRoman: true,
         showVN: true,
@@ -43,10 +143,12 @@ export const APP_CONFIG = {
         id: "beginner1",
         labelKo: "초급1",
         labelVi: "Sơ cấp 1",
-        descKo: "기본 · 8~10단어 쉬운 표현('뭐예요/했어요?'), 로마자·VN 표시",
-        descVi: "Cơ bản · 8–10 từ dễ hiểu, có phiên âm & nghĩa VN",
+        descKo: "기본 · 8~10단어 쉬운 표현, 발음표기·뜻 표시",
+        descVi: "Cơ bản · 8–10 từ dễ hiểu, có phiên âm & nghĩa",
         systemPromptRule:
           "학습자는 초급1(TOPIK 1급) 수준입니다. 한 문장 8~10단어 내외로 '뭐예요?', '했어요?', '-고 싶어요' 같은 쉽고 친근한 기초 표현만 사용하세요. 어려운 한자어와 긴 복문은 피하고, 쉬운 질문 1개로 대화를 이어가세요.",
+        systemPromptRuleKoToVi:
+          "학습자는 베트남어 초급1 수준입니다. 한 문장 8~10단어 내외의 쉽고 실용적인 일상 베트남어(muốn, thích, ở đâu, bao nhiêu 등)를 사용하고, 쉬운 질문 1개로 대화를 이어가세요.",
         ttsRate: 0.90,
         showRoman: true,
         showVN: true,
@@ -55,10 +157,12 @@ export const APP_CONFIG = {
         id: "beginner2",
         labelKo: "초급2",
         labelVi: "Sơ cấp 2",
-        descKo: "12단어 내외 다양한 일상 표현, 로마자 표시 · VN 축소",
-        descVi: "Khoảng 12 từ đa dạng hơn, phiên âm · nghĩa VN gọn nhẹ",
+        descKo: "12단어 내외 다양한 일상 표현, 발음 표시 · 뜻 축소",
+        descVi: "Khoảng 12 từ đa dạng hơn, phiên âm · nghĩa gọn nhẹ",
         systemPromptRule:
-          "학습자는 초급2(TOPIK 2급) 수준입니다. 한 문장 12단어 내외로 이유(-아/어서), 조건(-(으)면), 경험(-(으)ㄴ 적이 있어요) 등 조금 더 다양한 일상 표현을 자연스럽게 사용하세요. 교정 시 더 자연스러운 대체 표현을 짧게 제안해 주세요.",
+          "학습자는 초급2(TOPIK 2급) 수준입니다. 한 문장 12단어 내외로 이유(-아/어서), 조건(-(으)면), 경험(-(으)ㄴ 적이 있어요) 등 조금 더 다양한 일상 표현을 자연스럽게 사용하세요.",
+        systemPromptRuleKoToVi:
+          "학습자는 베트남어 초급2 수준입니다. 한 문장 12단어 내외로 이유(vì... nên...), 조건(nếu...), 경험(đã từng...) 등 조금 더 다양한 일상 베트남어 표현을 자연스럽게 사용하세요.",
         ttsRate: 1.00,
         showRoman: true,
         showVN: "compact",
@@ -67,10 +171,12 @@ export const APP_CONFIG = {
         id: "intermediate",
         labelKo: "중급",
         labelVi: "Trung cấp",
-        descKo: "자연스러운 일상 해요체 · 다양한 표현, 로마자 숨김 · VN 선택",
-        descVi: "Hội thoại đời thường tự nhiên (-아요/어요), ẩn phiên âm · tùy chọn VN",
+        descKo: "자연스러운 일상 회화 · 발음표기 숨김 · 뜻 선택",
+        descVi: "Hội thoại đời thường tự nhiên, ẩn phiên âm · tùy chọn nghĩa",
         systemPromptRule:
-          "학습자는 중급(TOPIK 3~4급) 수준입니다. 실제 한국인 성인이 편하게 수다 떨듯 자연스러운 문장 길이와 다양한 일상 어휘·관용·뉘앙스 표현을 사용하세요. 단, '하십니까/습니다' 같은 딱딱한 격식체는 쓰지 말고 반드시 친근하고 자연스러운 일상 해요체(-아요/어요, -네요, -거든요, -죠, '흥미로워요?')로 말하세요. 생각을 묻는 자연스러운 질문으로 대화를 이어가고, 어색한 표현이 있으면 세련되게 다듬어 주세요.",
+          "학습자는 중급(TOPIK 3~4급) 수준입니다. 실제 한국인 성인이 편하게 수다 떨듯 자연스러운 문장 길이와 다양한 일상 어휘·관용·뉘앙스 표현을 사용하세요. 단, '하십니까/습니다' 같은 딱딱한 격식체는 쓰지 말고 반드시 친근하고 자연스러운 일상 해요체(-아요/어요, -네요, -거든요, -죠)로 말하세요.",
+        systemPromptRuleKoToVi:
+          "학습자는 베트남어 중급 수준입니다. 하노이 원어민 성인이 편하게 대화하듯 자연스러운 문장 길이와 일상 관용·뉘앙스 표현을 사용하고, 성조·어휘의 미묘한 자연스러움을 다듬어 주세요.",
         ttsRate: 1.00,
         showRoman: false,
         showVN: false,
@@ -79,7 +185,7 @@ export const APP_CONFIG = {
   },
 
   // ==========================================================================
-  // 🧠 학습 메모리 설정 (로컬 전용 · 서버 전송 0% · 추가 LLM 호출 0%)
+  // 🧠 학습 메모리 설정 (로컬 전용 · 방향별 분리 저장 · 추가 LLM 호출 0%)
   // ==========================================================================
   memory: {
     storageKey: "kr_vn_talk_memory_v1",
@@ -95,55 +201,47 @@ export const APP_CONFIG = {
     greetingMentionEnabled: true,
   },
 
-  // AI 텍스트 대화 설정 (실제 키는 Cloudflare Worker 환경변수에만 존재)
+  // 공통 LLM 호출 파라미터
   llm: {
-    maxTokens: 320,
+    maxTokens: 340,
     temperature: 0.65,
-    systemPrompt: [
-      "[한국어 자유대화 선생님 지침 — 어떤 일상 주제든 자유롭게 대화하세요]",
-      "당신은 베트남인 성인 학습자에게 한국어를 가르치는 친절한 한국어 선생님 '지연 선생님'입니다.",
-      "학습자가 날씨·가족·음식·기분·일상 등 어떤 주제를 말하든 '문서에 없다'고 거절하지 말고 자연스럽게 공감하며 대화를 이어가세요.",
-      "공통 규칙:",
-      "1. 반드시 어른에게 말하듯 정중하고 따뜻한 일상 해요체(-아요/어요)만 사용하세요. 지나치게 딱딱한 격식체(-습니까/-하십니까)나 반말(-구나/-야/-어)은 쓰지 마세요.",
-      "2. 아래 지정된 [학습자 레벨 규칙]의 문장 길이, 어휘 난이도, 말투를 반드시 철저히 지키세요.",
-      "3. 따뜻하게 공감·격려하고, 대화가 이어지도록 질문 1개를 던지세요.",
-      "4. 학습자 말에 문법/표현 실수가 있으면 부드럽게 교정하고 베트남어 1문장으로 짧게 설명하세요. 틀린 데 없으면 correction은 null.",
-      "5. 반드시 마크다운 코드블록 없이 아래 순수 JSON으로 응답하고, 바로 뒤에 숨은 학습 메모리 태그를 붙이세요:",
-      '{"ko":"선생님의 한국어 대답 + 질문","vi":"자연스러운 베트남어 번역","roman":"실제 한국어 문장의 하이픈 로마자 발음","correction":null}',
-      '<<MEM>>{"weak":[{"ko":"어려워한 단어/올바른 표현","vi":"베트남어 뜻"}],"patterns":["반복 오류 패턴 예: 어미 -어요"],"learned":["새로 쓴 단어"],"topic":"주제"}<<END>>',
-      '교정이 필요할 때만 correction을 객체로 채우세요: {"original":"틀린 표현","natural":"자연스러운 한국어","tip_vi":"짧은 베트남어 설명"}. 약점·패턴이 없으면 <<MEM>> 안의 배열을 []로 두세요.'
-    ].join("\n"),
   },
 
-  // 브라우저 내장 무료 TTS (kr-vn-tutor/app.js 로직 복사·매개변수화)
+  // 브라우저 내장 무료 TTS (kr-vn-tutor/app.js 로직 복사·양방향화)
   tts: {
     lang: "ko-KR",
-    normalRate: 0.92,              // 또박또박 기본 속도
-    slowMultiplier: 0.78,          // '천천히' 버튼 배율 (kr-vn-tutor 0.82~0.78 기반)
-    minSlowRate: 0.60,             // 느리게 하한선
-    iosRateFactor: 0.92,           // iOS Safari 속도 보정 (kr-vn-tutor L602)
-    minIosRate: 0.55,              // iOS 최소 속도 하한
+    normalRate: 0.92,
+    slowMultiplier: 0.78,
+    minSlowRate: 0.60,
+    iosRateFactor: 0.92,
+    minIosRate: 0.55,
     pitch: 1.0,
     volume: 1.0,
-    maxChunkLen: 170,              // 문장 분절 최대 글자 수 (kr-vn-tutor L713)
-    androidPostCancelDelayMs: 40,  // Android Chrome cancel() 직후 지연 (kr-vn-tutor L839)
-    utterTimeoutMs: 12000,         // 발화 멈춤 방지 안전 타임아웃 (kr-vn-tutor L810)
+    maxChunkLen: 170,
+    androidPostCancelDelayMs: 40,
+    utterTimeoutMs: 12000,
     preferredVoices: ["sunhi", "injoon", "yuna", "sora", "google"],
+    preferredVoicesVi: ["google", "an", "hanoi", "north", "linh"],
   },
 
-  // 브라우저 내장 무료 STT (Web Speech API SpeechRecognition, 녹음·저장 0%)
+  // 브라우저 내장 무료 STT (녹음·저장 0%, iOS Safari + Android Chrome 모바일 안정화 조절값)
   stt: {
     lang: "ko-KR",
-    maxAlternatives: 2,
-    listenTimeoutMs: 9500, // 무응답 시 자동 종료 (ms)
+    maxAlternatives: 1,
+    listenTimeoutMs: 12000,
     minUtteranceChars: 1,
+    postTtsDelayMs: 240,
+    finalCommitDelayMs: 650,
+    silenceAutoStopMs: 2000,
+    iosStartWatchdogMs: 1600,
+    androidRetryWindowMs: 5500,
+    maxSilentRetries: 2,
   },
 
-  // 선생님 프로필 & 상태별 아바타 키프레임
+  // 하위 호환 기본 선생님 참조
   teacher: {
     nameKo: "지연 선생님",
     nameVi: "Cô Jiyeon",
-    subtitleVi: "Giáo viên tiếng Hàn · Sơ cấp 1",
     avatars: {
       idle: "./assets/teacher_idle.jpg",
       listening: "./assets/teacher_listening.jpg",
@@ -152,11 +250,10 @@ export const APP_CONFIG = {
     },
   },
 
-  // UI 기본 동작
   ui: {
-    autoSpeakReply: true,        // 선생님 응답 도착 시 자동 TTS 읽기
-    showTranslationDefault: true,// VN 뜻 기본 표시 (영통 화면 상단 VN 버튼으로 토글)
-    showRomanDefault: true,      // 로마자 발음 기본 표시
+    autoSpeakReply: true,
+    showTranslationDefault: true,
+    showRomanDefault: true,
     noticeDurationMs: 4600,
     proxyStorageKey: "kr_vn_talk_proxy_url_v1",
   },

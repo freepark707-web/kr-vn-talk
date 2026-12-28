@@ -167,6 +167,56 @@ body {
   margin-bottom: 16px;
 }
 
+/* ==================== 양방향 토글 (베→한 / 한→베) ==================== */
+.direction-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 5px;
+  margin-bottom: 12px;
+}
+
+.dir-tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 10px;
+  padding: 8px 6px;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dir-tab strong {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.dir-tab small {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.dir-tab.is-active {
+  background: var(--surface);
+  color: var(--sage-dark);
+  border-color: #c2ddd2;
+  box-shadow: 0 3px 10px rgba(24, 34, 29, 0.08);
+}
+
+.dir-tab[data-dir="ko_to_vi"].is-active {
+  color: #8a4424;
+  border-color: #e4c2b2;
+}
+
 /* ==================== 레벨 선택 (시작화면) ==================== */
 .level-section {
   background: var(--surface);
@@ -834,6 +884,63 @@ body {
   color: var(--ink);
   word-break: keep-all;
 }
+
+/* ★ 한→베 6성조 단어별 분해 칩 (kr-vn-tutor 6성조 컬러 스타일 · 모바일 1줄 가로 스크롤로 뜻 가림 방지) */
+.tone-strip {
+  margin-top: 7px;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  gap: 5px;
+  padding-bottom: 3px;
+  scrollbar-width: thin;
+}
+
+.tone-word-chip {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  border-radius: 9px;
+  padding: 3px 7px;
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tone-word-chip:active {
+  transform: scale(0.95);
+}
+
+.tw-vi {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tw-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  line-height: 1.25;
+}
+
+.tw-pron {
+  font-size: 10px;
+  color: var(--ink-subtle);
+}
+
+.tone-ngang { background: #eceff1; color: #455a64; }
+.tone-huyen { background: #e3effa; color: #1d5b93; }
+.tone-sac   { background: #fdecea; color: #b5342b; }
+.tone-hoi   { background: #fef4de; color: #9a6008; }
+.tone-nga   { background: #f2e8fa; color: #6e359c; }
+.tone-nang  { background: #e4f3eb; color: #1e6246; }
 
 .t-roman {
   margin-top: 5px;

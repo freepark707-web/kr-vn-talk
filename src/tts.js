@@ -1,8 +1,8 @@
 // ============================================================================
-// 🔊 src/tts.js — 브라우저 내장 무료 한국어 TTS (일반 / 천천히)
+// 🔊 src/tts.js — 브라우저 내장 무료 양방향 TTS (한국어 ko-KR / 베트남어 vi-VN)
 // ★ freepark707-web/kr-vn-tutor/app.js (L595~603, L661~730, L793~842)의
-//   검증된 TTS 로직을 복사·발췌하여 kr-vn-talk 전용 모듈로 정리했습니다.
-//   (외부 유료 TTS API 0% — 100% 브라우저 SpeechSynthesis ko-KR 무료 사용)
+//   검증된 TTS 로직을 복사·발췌하여 양방향(ko-KR / vi-VN)으로 지원합니다.
+//   (외부 유료 TTS API 0% — 100% 브라우저 SpeechSynthesis 무료 사용)
 // ============================================================================
 
 import { APP_CONFIG } from "../config/app_config.js";
@@ -16,7 +16,6 @@ let speechSynthUnlocked = false;
 let speakToken = 0;
 let pendingDone = null;
 
-// kr-vn-tutor/app.js L595~603 발췌 (레벨별 기본 속도 + 천천히 배율 + iOS 보정)
 export function getTtsRate(slow = false, baseRate = null) {
   const cfg = APP_CONFIG.tts;
   const normal =
@@ -31,7 +30,6 @@ export function getTtsRate(slow = false, baseRate = null) {
     : base;
 }
 
-// kr-vn-tutor/app.js L664~694 발췌 (iOS Safari 첫 사용자 제스처 언락)
 export function unlockSpeechSynthesis() {
   if (speechSynthUnlocked || !("speechSynthesis" in window)) return;
   speechSynthUnlocked = true;
@@ -54,30 +52,43 @@ export function bindFirstGestureUnlock() {
   document.addEventListener("pointerdown", onFirstGesture, { capture: true, passive: true });
 }
 
-// kr-vn-tutor/app.js L696~711 발췌 (한국어 최적 보이스 우선 선택)
-export function pickBestKoreanVoice() {
+// kr-vn-tutor/app.js L696~711 발췌 (한국어 / 베트남어 북부 하노이 우선 보이스 선택)
+export function pickBestVoice(lang = "ko-KR") {
   if (!("speechSynthesis" in window)) return null;
   const voices = window.speechSynthesis.getVoices() || [];
+  const isVi = String(lang || "").toLowerCase().startsWith("vi");
+  const prefix = isVi ? "vi" : "ko";
+  const preferred = isVi
+    ? (APP_CONFIG.tts.preferredVoicesVi || ["google", "an", "hanoi", "north", "linh"])
+    : (APP_CONFIG.tts.preferredVoices || ["sunhi", "injoon", "yuna", "sora", "google"]);
+
   const matching = voices.filter((v) =>
-    (v.lang || "").toLowerCase().startsWith("ko")
+    (v.lang || "").toLowerCase().startsWith(prefix)
   );
   if (!matching.length) return null;
-  for (const kw of APP_CONFIG.tts.preferredVoices) {
+  for (const kw of preferred) {
     const hit = matching.find((v) => (v.name || "").toLowerCase().includes(kw));
     if (hit) return hit;
   }
   return matching[0];
 }
 
+export function pickBestKoreanVoice() {
+  return pickBestVoice("ko-KR");
+}
+
+export function hasVoiceForLang(lang = "ko-KR") {
+  return Boolean(pickBestVoice(lang));
+}
+
 export function hasKoreanVoice() {
-  return Boolean(pickBestKoreanVoice());
+  return hasVoiceForLang("ko-KR");
 }
 
 export function isTtsSupported() {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
-// kr-vn-tutor/app.js L713~730 발췌 (긴 문장 자연 분절)
 export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   if (!clean) return [];
@@ -97,7 +108,7 @@ export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen) {
   return out;
 }
 
-export function stopKoreanSpeech() {
+export function stopSpeech() {
   speakToken += 1;
   if (pendingDone) {
     const fn = pendingDone;
@@ -119,8 +130,11 @@ export function stopKoreanSpeech() {
   }
 }
 
-// kr-vn-tutor/app.js L793~842 발췌 (단일 청크 발화 + Android 40ms 딜레이 / iOS 동기 실행)
-function speakSingleChunk(chunk, slow, baseRate, myToken) {
+export function stopKoreanSpeech() {
+  stopSpeech();
+}
+
+function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
   return new Promise((resolve) => {
     if (!chunk || !isTtsSupported() || myToken !== speakToken) {
       resolve(false);
@@ -148,8 +162,8 @@ function speakSingleChunk(chunk, slow, baseRate, myToken) {
     let utter;
     try {
       utter = new SpeechSynthesisUtterance(chunk);
-      utter.lang = APP_CONFIG.tts.lang;
-      const best = pickBestKoreanVoice();
+      utter.lang = lang || APP_CONFIG.tts.lang;
+      const best = pickBestVoice(utter.lang);
       if (best) {
         try {
           utter.voice = best;
@@ -187,8 +201,11 @@ function speakSingleChunk(chunk, slow, baseRate, myToken) {
   });
 }
 
-export async function speakKorean(text, { slow = false, baseRate = null, onStart, onEnd } = {}) {
-  stopKoreanSpeech();
+export async function speakText(
+  text,
+  { lang = "ko-KR", slow = false, baseRate = null, onStart, onEnd } = {}
+) {
+  stopSpeech();
   const chunks = splitTtsChunks(text);
   if (!chunks.length || !isTtsSupported()) {
     if (typeof onEnd === "function") onEnd(false);
@@ -197,7 +214,7 @@ export async function speakKorean(text, { slow = false, baseRate = null, onStart
 
   unlockSpeechSynthesis();
   const myToken = speakToken;
-  const fallbackVoice = !hasKoreanVoice();
+  const fallbackVoice = !hasVoiceForLang(lang);
   if (typeof onStart === "function") onStart();
 
   let ok = true;
@@ -206,7 +223,7 @@ export async function speakKorean(text, { slow = false, baseRate = null, onStart
       ok = false;
       break;
     }
-    const res = await speakSingleChunk(chunk, slow, baseRate, myToken);
+    const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken);
     if (!res) {
       ok = false;
       break;
@@ -217,4 +234,8 @@ export async function speakKorean(text, { slow = false, baseRate = null, onStart
     onEnd(ok);
   }
   return { ok, fallbackVoice };
+}
+
+export async function speakKorean(text, opts = {}) {
+  return speakText(text, { ...opts, lang: "ko-KR" });
 }

@@ -14,16 +14,16 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=1.5.0" />
+  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
 </head>
 <body>
-  <!-- ================= 1. 시작 화면 (레벨 + 주제 선택) ================= -->
+  <!-- ================= 1. 시작 화면 (방향 + 레벨 + 주제 선택) ================= -->
   <section id="home-screen" class="home-screen">
     <header class="home-header">
       <div class="home-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <div>
-          <h1>Trò Chuyện Tiếng Hàn</h1>
+          <h1 id="home-brand-title">Trò Chuyện Tiếng Hàn</h1>
           <p id="home-brand-sub">한국어 영상통화 대화 · 초급1 (Sơ cấp 1)</p>
         </div>
       </div>
@@ -33,15 +33,27 @@
           <span id="review-count-badge" class="review-count hidden">0</span>
         </button>
         <button id="btn-proxy-settings" type="button" class="chip-btn" title="Cloudflare Worker 프록시 주소 설정">
-          <span id="home-mode-badge" class="mode-badge">연습 데모 · 프록시 미연결</span>
+          <span id="home-mode-badge" class="mode-badge">연습 데모</span>
         </button>
       </div>
     </header>
 
-    <!-- 내 수준 선택 (config/app_config.js에서 동적 생성) -->
-    <section class="level-section" aria-label="한국어 레벨 선택">
+    <!-- 양방향 학습 방향 토글 (localStorage 자동 저장) -->
+    <div id="direction-toggle" class="direction-toggle" role="tablist" aria-label="학습 방향 선택">
+      <button type="button" class="dir-tab is-active" data-dir="vi_to_ko" role="tab" aria-selected="true">
+        <strong>🇻🇳→🇰🇷 한국어 배우기</strong>
+        <small>베→한 · Cô Jiyeon</small>
+      </button>
+      <button type="button" class="dir-tab" data-dir="ko_to_vi" role="tab" aria-selected="false">
+        <strong>🇰🇷→🇻🇳 베트남어 배우기</strong>
+        <small>한→베 · Cô Linh (6성조)</small>
+      </button>
+    </div>
+
+    <!-- 내 수준 선택 (config/app_config.js에서 동적 생성 · 방향별 독립 저장) -->
+    <section class="level-section" aria-label="레벨 선택">
       <div class="level-head">
-        <span class="section-label">Trình độ của bạn · 내 한국어 레벨</span>
+        <span class="section-label">Trình độ · 내 학습 레벨</span>
         <span id="level-current-pill" class="level-current-pill">초급1 · 0.9x</span>
       </div>
       <div id="level-chips" class="level-chips" role="radiogroup" aria-label="레벨"></div>
@@ -50,12 +62,12 @@
 
     <div class="home-hero">
       <div class="hero-avatar-wrap">
-        <img src="./assets/teacher_idle.jpg" alt="Cô Jiyeon · 지연 선생님" class="hero-avatar" />
+        <img id="hero-avatar" src="./assets/teacher_idle.jpg" alt="선생님" class="hero-avatar" />
         <span class="hero-online-dot" aria-hidden="true"></span>
       </div>
       <div class="hero-copy">
-        <h2>Cô Jiyeon · 지연 선생님</h2>
-        <p>Chọn một chủ đề để bắt đầu gọi video nhé.<br /><span>주제를 고르면 선생님과 바로 영상통화가 시작돼요.</span></p>
+        <h2 id="hero-teacher-name">Cô Jiyeon · 지연 선생님</h2>
+        <p id="hero-teacher-desc">Chọn một chủ đề để bắt đầu gọi video nhé.<br /><span>주제를 고르면 선생님과 바로 영상통화가 시작돼요.</span></p>
       </div>
     </div>
 
@@ -109,13 +121,15 @@
 
       <article id="teacher-speech-card" class="teacher-card" aria-live="polite">
         <div class="teacher-card-head">
-          <span class="teacher-name">Cô Jiyeon · 지연 선생님</span>
+          <span id="call-teacher-name" class="teacher-name">Cô Jiyeon · 지연 선생님</span>
           <div class="audio-btns">
             <button id="btn-listen" type="button" class="mini-audio-btn">🔊 Nghe <small>듣기</small></button>
             <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 Chậm <small>천천히</small></button>
           </div>
         </div>
         <div id="t-ko" class="t-ko">안녕하세요!</div>
+        <!-- 한→베 전용 6성조 단어별 분해 바 (kr-vn-tutor 6성조 로직 복사 · 단어 탭하면 발음 재생) -->
+        <div id="t-tones" class="tone-strip hidden" aria-label="베트남어 6성조 분해"></div>
         <div id="t-roman" class="t-roman">an-nyeong-ha-se-yo!</div>
         <div id="t-vi" class="t-vi">Xin chào!</div>
         <div id="t-correction" class="t-correction hidden"></div>
@@ -212,6 +226,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=1.5.0"></script>
+  <script type="module" src="./src/main.js?v=2.0.0"></script>
 </body>
 </html>

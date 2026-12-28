@@ -1,5 +1,6 @@
 # 로컬 백업 및 비밀 환경변수 커밋 방지
 _backups/
+knowledge/
 .env
 .env.*
 .dev.vars

@@ -8,17 +8,28 @@
       "category_ko": "자유 대화",
       "category_vi": "Trò chuyện tự do",
       "desc_vi": "Nói bất cứ chuyện gì bạn muốn hôm nay",
-      "sourceRef": "kr-vn-talk free-talk mode (open beginner-1 conversation)",
-      "contextKo": "완전 자유 대화(초급1). 오늘 있었던 일, 기분, 가족, 음식, 여행, 한국어 질문 등 어떤 주제든 자유롭게 대화하기.",
+      "desc_ko": "오늘 하고 싶은 이야기 아무거나 편하게 수다 떨기",
+      "sourceRef": "kr-vn-talk free-talk mode (bidirectional)",
+      "contextKo": "완전 자유 대화. 오늘 있었던 일, 기분, 가족, 음식, 여행 등 어떤 주제든 자유롭게 대화하기.",
       "opening": {
         "ko": "안녕하세요! 오늘 하고 싶은 이야기 아무거나 편하게 말해 보세요. 요즘 어떻게 지내요?",
         "roman": "an-nyeong-ha-se-yo! o-neul ha-go si-peun i-ya-gi a-mu-geo-na pyeon-ha-ge mal-hae bo-se-yo. yo-jeum eo-tteo-ke ji-nae-yo?",
         "vi": "Xin chào! Hôm nay bạn cứ thoải mái nói bất cứ chuyện gì bạn muốn nhé. Dạo này bạn thế nào?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Xin chào! Hôm nay bạn muốn nói chuyện về chủ đề gì? Dạo này bạn có khỏe không?",
+        "vi_pron_ko": "신 짜오! 홈 나이 반 무온 노이 쭈옌 베 쭈 데 지? 자오 나이 반 꼬 코에 콩?",
+        "ko": "안녕하세요! 오늘 어떤 주제로 이야기하고 싶어요? 요즘 잘 지내요?"
+      },
       "starterHints": [
         { "ko": "오늘 날씨가 정말 좋아요.", "vi": "Hôm nay thời tiết thật đẹp." },
         { "ko": "요즘 한국어 공부가 재미있어요.", "vi": "Dạo này học tiếng Hàn rất vui." },
         { "ko": "오늘 있었던 일 이야기하고 싶어요.", "vi": "Tôi muốn kể chuyện hôm nay." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Xin chào cô, hôm nay tôi rất vui.", "ko": "안녕하세요 선생님, 오늘 기분이 좋아요." },
+        { "vi": "Dạo này tôi đang học tiếng Việt.", "ko": "요즘 베트남어를 공부하고 있어요." },
+        { "vi": "Hôm nay thời tiết rất đẹp.", "ko": "오늘 날씨가 정말 좋아요." }
       ]
     },
     {
@@ -27,17 +38,28 @@
       "category_ko": "인사 · 소개",
       "category_vi": "Chào hỏi · Giới thiệu",
       "desc_vi": "Chào hỏi và giới thiệu bản thân",
+      "desc_ko": "첫인사와 자기소개, 안부 묻기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 01과 소개 (sc1_01_01~03)",
-      "contextKo": "인사와 자기소개(초급1 01과). 안부 묻기, 이름/고향/오늘 기분 이야기하기.",
+      "contextKo": "인사와 자기소개. 안부 묻기, 이름/고향/오늘 기분 이야기하기.",
       "opening": {
         "ko": "안녕하세요! 만나서 반가워요. 오늘 기분이 어때요?",
         "roman": "an-nyeong-ha-se-yo! man-na-seo ban-ga-wo-yo. o-neul gi-bu-ni eo-ttae-yo?",
         "vi": "Xin chào! Rất vui được gặp bạn. Hôm nay tâm trạng bạn thế nào?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Xin chào! Rất vui được gặp bạn. Bạn tên là gì?",
+        "vi_pron_ko": "신 짜오! 젓 부이 드억 갑 반. 반 뗀 라 지?",
+        "ko": "안녕하세요! 만나서 반가워요. 이름이 뭐예요?"
+      },
       "starterHints": [
         { "ko": "안녕하세요, 오늘 기분이 좋아요.", "vi": "Xin chào, hôm nay tôi thấy vui." },
         { "ko": "저는 베트남 사람이에요.", "vi": "Tôi là người Việt Nam." },
         { "ko": "요즘 한국어를 공부해요.", "vi": "Dạo này tôi đang học tiếng Hàn." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Xin chào cô, tôi là người Hàn Quốc.", "ko": "안녕하세요 선생님, 저는 한국 사람이에요." },
+        { "vi": "Rất vui được gặp cô ạ.", "ko": "선생님 만나서 반갑습니다." },
+        { "vi": "Hôm nay tôi rất khỏe.", "ko": "오늘 컨디션이 아주 좋아요." }
       ]
     },
     {
@@ -46,17 +68,28 @@
       "category_ko": "카페 · 음식",
       "category_vi": "Cà phê · Ăn uống",
       "desc_vi": "Gọi đồ uống và món ăn yêu thích",
+      "desc_ko": "카페 주문과 좋아하는 음식 이야기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 08과 음식 (sc1_08_01~04) & dlg_06",
-      "contextKo": "카페 주문과 좋아하는 음식 이야기(초급1 08과 + 카페 회화). 커피/차 주문, 먹고 싶은 음식 묻기.",
+      "contextKo": "카페 주문과 좋아하는 음식 이야기. 커피/차 주문, 덜 달게, 쌀국수 등 먹고 싶은 음식 묻기.",
       "opening": {
         "ko": "어서 오세요! 카페에 왔어요. 무슨 음료 마시고 싶어요?",
         "roman": "eo-seo o-se-yo! ka-pe-e wa-sseo-yo. mu-seun eum-nyo ma-si-go si-peo-yo?",
         "vi": "Xin mời vào! Chúng ta đang ở quán cà phê. Bạn muốn uống đồ uống gì?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Chào bạn! Bạn muốn uống cà phê hay trà hôm nay?",
+        "vi_pron_ko": "짜오 반! 반 무온 우옹 까 페 하이 짜 홈 나이?",
+        "ko": "어서 오세요! 오늘은 커피 마실래요, 차 마실래요?"
+      },
       "starterHints": [
         { "ko": "아이스 커피 한 잔 주세요.", "vi": "Cho tôi một ly cà phê đá." },
         { "ko": "덜 달게 해 주세요.", "vi": "Làm ít ngọt giúp tôi nhé." },
         { "ko": "저는 쌀국수를 좋아해요.", "vi": "Tôi thích ăn phở." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Cho tôi một ly cà phê sữa đá.", "ko": "연유 아이스 커피 한 잔 주세요." },
+        { "vi": "Làm ít ngọt giúp tôi nhé.", "ko": "덜 달게 해 주세요." },
+        { "vi": "Tôi rất thích ăn phở bò.", "ko": "저는 소고기 쌀국수를 아주 좋아해요." }
       ]
     },
     {
@@ -65,17 +98,28 @@
       "category_ko": "물건 사기",
       "category_vi": "Mua sắm",
       "desc_vi": "Hỏi giá và mua đồ ở cửa hàng",
+      "desc_ko": "가격 묻기와 가게에서 물건 사기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 07과 물건 사기 (sc1_07_01~04)",
-      "contextKo": "가게에서 물건 사기(초급1 07과). 얼마예요, 몇 개 주세요, 과일/빵/옷 고르기.",
+      "contextKo": "가게에서 물건 사기. 얼마예요, 몇 개 주세요, 과일/빵/옷 고르기.",
       "opening": {
         "ko": "어서 오세요! 무엇을 찾으세요? 오늘 뭐 사고 싶어요?",
         "roman": "eo-seo o-se-yo! mu-eo-seul cha-jeu-se-yo? o-neul mwo sa-go si-peo-yo?",
         "vi": "Xin mời vào! Bạn tìm mua gì ạ? Hôm nay bạn muốn mua gì?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Xin mời vào! Hôm nay bạn muốn mua gì ạ?",
+        "vi_pron_ko": "신 머이 바오! 홈 나이 반 무온 무어 지 아?",
+        "ko": "어서 오세요! 오늘 무엇을 사고 싶으세요?"
+      },
       "starterHints": [
         { "ko": "이 사과 얼마예요?", "vi": "Quả táo này bao nhiêu tiền?" },
         { "ko": "사과 세 개 주세요.", "vi": "Cho tôi ba quả táo." },
         { "ko": "물 한 병하고 빵 하나 주세요.", "vi": "Cho tôi một chai nước và một cái bánh mì." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Cái này bao nhiêu tiền ạ?", "ko": "이거 얼마예요?" },
+        { "vi": "Cho tôi ba quả táo nhé.", "ko": "사과 세 개 주세요." },
+        { "vi": "Giảm giá một chút được không?", "ko": "조금 깎아 주실 수 있나요?" }
       ]
     },
     {
@@ -84,17 +128,28 @@
       "category_ko": "일상 · 가족",
       "category_vi": "Đời sống · Gia đình",
       "desc_vi": "Một ngày thường và gia đình",
+      "desc_ko": "하루 일과와 가족 이야기 나누기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 03과 일상생활 & 10과 가족",
-      "contextKo": "하루 일과와 가족 이야기(초급1 03과·10과). 오늘 뭐 했어요, 가족은 몇 명이에요.",
+      "contextKo": "하루 일과와 가족 이야기. 오늘 뭐 했어요, 가족은 몇 명이에요.",
       "opening": {
         "ko": "오늘 하루 잘 보냈어요? 집에 가서 보통 뭐 해요?",
         "roman": "o-neul ha-ru jal bo-nae-sseo-yo? ji-be ga-seo bo-tong mwo hae-yo?",
         "vi": "Hôm nay bạn trải qua một ngày tốt chứ? Về nhà bạn thường làm gì?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Hôm nay bạn ăn cơm chưa? Gia đình bạn có mấy người?",
+        "vi_pron_ko": "홈 나이 반 안 껌 쯔어? 자 딩 반 꼬 머이 응으어이?",
+        "ko": "오늘 밥 먹었어요? 가족이 몇 명이에요?"
+      },
       "starterHints": [
         { "ko": "집에서 가족하고 밥을 먹어요.", "vi": "Tôi ăn cơm cùng gia đình ở nhà." },
         { "ko": "카페에서 커피를 마셨어요.", "vi": "Tôi đã uống cà phê ở quán." },
         { "ko": "우리 가족은 세 명이에요.", "vi": "Gia đình tôi có ba người." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Tôi ăn cơm rồi ạ.", "ko": "네, 밥 먹었어요." },
+        { "vi": "Gia đình tôi có ba người.", "ko": "우리 가족은 세 명이에요." },
+        { "vi": "Buổi tối tôi chơi với con ở nhà.", "ko": "저녁에는 집에서 아이와 놀아요." }
       ]
     },
     {
@@ -103,17 +158,28 @@
       "category_ko": "병원 · 건강",
       "category_vi": "Bệnh viện · Sức khỏe",
       "desc_vi": "Nói triệu chứng khi không khỏe",
+      "desc_ko": "아픈 증상 말하기와 약국 대화",
       "sourceRef": "kr-vn-tutor/data.js -> adult: 병원·건강 (adult_27~29)",
-      "contextKo": "병원·약국에서 아픈 곳 말하기(초급1 눈높이). 머리/배 아픔, 감기, 약 먹기.",
+      "contextKo": "병원·약국에서 아픈 곳 말하기. 머리/배 아픔, 감기, 약 먹기.",
       "opening": {
         "ko": "안녕하세요, 어디가 불편하세요? 오늘 몸이 좀 어때요?",
         "roman": "an-nyeong-ha-se-yo, eo-di-ga bul-pyeon-ha-se-yo? o-neul mo-mi jom eo-ttae-yo?",
         "vi": "Xin chào, bạn thấy khó chịu ở đâu ạ? Hôm nay người bạn thấy thế nào?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Chào bạn, hôm nay bạn thấy trong người thế nào? Bạn bị đau ở đâu?",
+        "vi_pron_ko": "짜오 반, 홈 나이 반 터이 쫑 응으어이 테 나오? 반 비 다우 어 더우?",
+        "ko": "안녕하세요, 오늘 몸이 좀 어때요? 어디가 아프세요?"
+      },
       "starterHints": [
         { "ko": "머리가 아프고 열이 나요.", "vi": "Tôi bị đau đầu và bị sốt." },
         { "ko": "감기에 걸린 것 같아요.", "vi": "Hình như tôi bị cảm cúm rồi." },
         { "ko": "배가 아프고 소화가 안 돼요.", "vi": "Tôi bị đau bụng và khó tiêu." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Tôi bị đau đầu và bị sốt.", "ko": "머리가 아프고 열이 나요." },
+        { "vi": "Hình như tôi bị cảm rồi.", "ko": "감기에 걸린 것 같아요." },
+        { "vi": "Cho tôi mua thuốc cảm nhé.", "ko": "감기약 좀 주세요." }
       ]
     },
     {
@@ -122,17 +188,28 @@
       "category_ko": "교통 · 길 묻기",
       "category_vi": "Giao thông · Hỏi đường",
       "desc_vi": "Đi taxi, xe buýt và hỏi đường",
+      "desc_ko": "택시 타기, 목적지 안내, 길 묻기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 15과 교통 (sc1_15_01~03)",
-      "contextKo": "교통수단과 길 묻기(초급1 15과). 택시/버스/지하철 타기, 어디로 가요, 얼마나 걸려요.",
+      "contextKo": "교통수단과 길 묻기. 택시/버스/지하철 타기, 어디로 가요, 얼마나 걸려요.",
       "opening": {
         "ko": "어디로 가고 싶어요? 보통 외출할 때 무엇을 타고 가요?",
         "roman": "eo-di-ro ga-go si-peo-yo? bo-tong oe-chul-hal ttae mu-eo-seul ta-go ga-yo?",
         "vi": "Bạn muốn đi đâu? Thường khi ra ngoài bạn đi bằng phương tiện gì?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Hôm nay bạn muốn đi đâu? Bạn thường đi bằng taxi hay xe máy?",
+        "vi_pron_ko": "홈 나이 반 무온 디 더우? 반 트엉 디 방 딱시 하이 세 마이?",
+        "ko": "오늘 어디로 가고 싶어요? 보통 택시 타요, 오토바이 타요?"
+      },
       "starterHints": [
         { "ko": "여기에서 공항까지 얼마나 걸려요?", "vi": "Từ đây đến sân bay mất bao lâu?" },
         { "ko": "지하철로 가요.", "vi": "Tôi đi bằng tàu điện ngầm." },
         { "ko": "택시 타고 시장에 가고 싶어요.", "vi": "Tôi muốn đi taxi đến chợ." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Từ đây đến sân bay mất bao lâu?", "ko": "여기서 공항까지 얼마나 걸려요?" },
+        { "vi": "Cho tôi đi đến hồ Hoàn Kiếm.", "ko": "호안끼엠 호수로 가 주세요." },
+        { "vi": "Đi thẳng rồi rẽ phải nhé.", "ko": "직진하다가 오른쪽으로 돌아주세요." }
       ]
     },
     {
@@ -141,17 +218,28 @@
       "category_ko": "날씨 · 주말",
       "category_vi": "Thời tiết · Cuối tuần",
       "desc_vi": "Thời tiết hôm nay và sở thích",
+      "desc_ko": "오늘 날씨와 주말 계획, 취미 이야기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 06과 주말, 11과 날씨, 14과 취미",
-      "contextKo": "오늘 날씨, 주말 계획, 취미 이야기(초급1 06·11·14과). 비/더움, 영화 보기, 주말에 뭐 했어요.",
+      "contextKo": "오늘 날씨, 주말 계획, 취미 이야기. 비/더움, 영화 보기, 주말에 뭐 했어요.",
       "opening": {
         "ko": "오늘 날씨가 어때요? 이번 주말에는 뭐 하고 싶어요?",
         "roman": "o-neul nal-ssi-ga eo-ttae-yo? i-beon ju-ma-re-neun mwo ha-go si-peo-yo?",
         "vi": "Thời tiết hôm nay thế nào? Cuối tuần này bạn muốn làm gì?"
       },
+      "opening_ko_to_vi": {
+        "vi": "Thời tiết hôm nay ở Hà Nội thế nào? Cuối tuần này bạn định làm gì?",
+        "vi_pron_ko": "터이 띠엣 홈 나이 어 하 노이 테 나오? 꾸오이 뚜언 나이 반 딩 람 지?",
+        "ko": "오늘 하노이 날씨가 어때요? 이번 주말에 뭐 할 계획이에요?"
+      },
       "starterHints": [
         { "ko": "지금 비가 많이 와요.", "vi": "Bây giờ trời đang mưa to." },
         { "ko": "제 취미는 영화 보는 것이에요.", "vi": "Sở thích của tôi là xem phim." },
         { "ko": "주말에 맛있는 음식을 먹었어요.", "vi": "Cuối tuần tôi đã ăn món ngon." }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Hôm nay trời nắng và hơi nóng.", "ko": "오늘 날씨가 맑고 조금 더워요." },
+        { "vi": "Cuối tuần tôi muốn đi ăn ngon.", "ko": "주말에 맛있는 거 먹으러 가고 싶어요." },
+        { "vi": "Sở thích của tôi là xem phim.", "ko": "제 취미는 영화 보기예요." }
       ]
     },
     {
@@ -160,17 +248,28 @@
       "category_ko": "전화 · 약속",
       "category_vi": "Điện thoại · Hẹn gặp",
       "desc_vi": "Gọi điện và hẹn giờ gặp nhau",
+      "desc_ko": "전화 인사 및 시간·장소 약속 잡기",
       "sourceRef": "kr-vn-tutor/data.js -> socap1: 12과 전화 (sc1_12_01~03)",
-      "contextKo": "전화 통화와 시간 약속 잡기(초급1 12과). 여보세요, 잠깐만 기다려 주세요, 몇 시에 만날까요.",
+      "contextKo": "전화 통화와 시간 약속 잡기. 여보세요, 잠깐만 기다려 주세요, 몇 시에 만날까요.",
       "opening": {
         "ko": "여보세요! 잘 지냈어요? 우리 이번 주에 언제 만날까요?",
         "roman": "yeo-bo-se-yo! jal ji-nae-sseo-yo? u-ri i-beon ju-e eon-je man-nal-kka-yo?",
         "vi": "A lô! Bạn có khỏe không? Tuần này chúng ta gặp nhau lúc nào nhé?"
       },
+      "opening_ko_to_vi": {
+        "vi": "A lô! Bạn có rảnh cuối tuần này không? Mấy giờ mình gặp nhau nhé?",
+        "vi_pron_ko": "아 로! 반 꼬 자잉 꾸오이 뚜언 나이 콩? 머이 저 밍 갑 냐우 녜?",
+        "ko": "여보세요! 이번 주말에 시간 돼요? 몇 시에 만날까요?"
+      },
       "starterHints": [
         { "ko": "토요일 오후 2시에 만나요.", "vi": "Gặp nhau lúc 2 giờ chiều thứ Bảy nhé." },
         { "ko": "잠깐만 기다려 주세요.", "vi": "Xin vui lòng chờ một chút ạ." },
         { "ko": "카페 앞에서 만날까요?", "vi": "Chúng ta gặp trước quán cà phê nhé?" }
+      ],
+      "starterHints_ko_to_vi": [
+        { "vi": "Gặp nhau lúc hai giờ chiều nhé.", "ko": "오후 2시에 만나요." },
+        { "vi": "Xin vui lòng chờ một chút ạ.", "ko": "잠깐만 기다려 주세요." },
+        { "vi": "Mình gặp ở quán cà phê nhé.", "ko": "카페에서 만나요." }
       ]
     }
   ]
