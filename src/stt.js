@@ -43,6 +43,25 @@ export function isIosNonSafari() {
   return /CriOS|FxiOS|EdgiOS|OPiOS|KAKAOTALK|Zalo/i.test(navigator.userAgent || "");
 }
 
+// iOS Safari에서 OS 마이크 권한 팝업 유도 및 AVAudioSession(.playback -> .playAndRecord) 깨우기
+// (스트림 획득 후 1ms 내 즉시 트랙 종료 — 녹음/저장/전송 0%)
+export async function requestMicPermissionOnly() {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.getUserMedia !== "function"
+  ) {
+    return { ok: false, reason: "no-media-devices" };
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((tr) => tr.stop());
+    return { ok: true, reason: "granted" };
+  } catch (err) {
+    return { ok: false, reason: (err && err.name) || "denied" };
+  }
+}
+
 function detachRec(r) {
   if (!r) return;
   try {

@@ -20,6 +20,7 @@ import {
   isIosNonSafari,
   isIosStandalonePwa,
   isSttSupported,
+  requestMicPermissionOnly,
 } from "./stt.js";
 import { getActiveProxyUrl, requestTeacherReply, saveProxyUrl } from "./llm.js";
 import { romanizeKorean } from "./romanize.js";
@@ -957,6 +958,7 @@ function endCall() {
   $("call-screen").classList.add("hidden");
   $("home-screen").classList.remove("hidden");
   $("text-input-bar").classList.add("hidden");
+  if ($("mic-diag-bar")) $("mic-diag-bar").classList.add("hidden");
 }
 
 async function handleUserUtterance(spokenText) {
@@ -1044,12 +1046,26 @@ async function handleUserUtterance(spokenText) {
   }
 }
 
+function showMicDiag(message) {
+  const bar = $("mic-diag-bar");
+  const msg = $("mic-diag-msg");
+  if (!bar || !msg) return;
+  msg.textContent = message;
+  bar.classList.remove("hidden");
+}
+
+function hideMicDiag() {
+  const bar = $("mic-diag-bar");
+  if (bar) bar.classList.add("hidden");
+}
+
 function initRecognizer() {
   recognizer = createKoreanRecognizer({
     onConnecting: () => {
       renderUserEcho("마이크 켜는 중... · Đang mở micro...", true);
     },
     onStart: () => {
+      hideMicDiag();
       setTeacherState("listening");
       renderUserEcho("마이크 켜짐 — 지금 말씀하세요! · Hãy nói ngay!", true);
     },
@@ -1062,6 +1078,7 @@ function initRecognizer() {
     },
     onResult: (finalText) => {
       appState.consecutiveSttFails = 0;
+      hideMicDiag();
       handleUserUtterance(finalText);
     },
     onError: (code) => {
@@ -1069,6 +1086,10 @@ function initRecognizer() {
       renderUserEcho("");
       if (code === "not-allowed" || code === "service-not-allowed") {
         $("text-input-bar").classList.remove("hidden");
+        const iosHint = isIosDevice()
+          ? `⚠️ 아이폰 Safari 마이크/받아쓰기 차단(${code}). [설정→일반→키보드→받아쓰기 켜기] 후 [🔓 마이크 권한 깨우기]를 누르거나 키보드 🎤를 쓰세요.`
+          : `⚠️ 마이크 권한이 거부되었습니다(${code}). 아래 [🔓 마이크 권한 깨우기]를 눌러 허용해 주세요.`;
+        showMicDiag(iosHint);
         showNotice(
           "Vui lòng cho phép quyền micro (hoặc dùng micro 🎤 trên bàn phím ⌨️).",
           isIosDevice()
@@ -1077,6 +1098,7 @@ function initRecognizer() {
           "warn"
         );
       } else if (code === "unsupported") {
+        showMicDiag("⚠️ 이 브라우저는 웹 마이크를 지원하지 않습니다. 아래 [⌨️ 키보드 🎤로 말하기]를 눌러 바로 대화하세요!");
         showNotice(
           "Trình duyệt chưa hỗ trợ micro. Hãy dùng Safari/Chrome hoặc micro 🎤 bàn phím ⌨️.",
           "이 브라우저는 웹 음성인식을 지원하지 않습니다. Safari/Chrome 또는 아래 키보드 🎤 버튼으로 말하세요.",
@@ -1086,9 +1108,14 @@ function initRecognizer() {
       } else if (code === "no-start" || code === "audio-capture" || code === "start-failed") {
         appState.consecutiveSttFails += 1;
         $("text-input-bar").classList.remove("hidden");
+        showMicDiag(
+          isIosDevice()
+            ? `⚠️ Safari 마이크가 열리지 않았어요(${code}). [🔓 마이크 권한 깨우기] 누른 뒤 다시 탭하거나, [⌨️ 키보드 🎤]로 말하세요! (소리 안 들리면 측면 무음 스위치 해제)`
+            : `⚠️ 마이크가 열리지 않았어요(${code}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤]를 이용해 주세요.`
+        );
         showNotice(
           "Micro chưa mở được. Hãy bấm lại 1 lần nữa hoặc dùng nút 🎤 trên bàn phím bên dưới!",
-          `마이크가 바로 켜지지 않았어요(${code}). 한 번 더 누르거나 아래 입력창을 탭해 스마트폰 키보드 🎤로 말하면 100% 됩니다!`,
+          `마이크가 바로 켜지지 않았어요(${code}). 아래 [🔓 마이크 권한 깨우기] 후 다시 눌러보세요!`,
           "warn"
         );
       } else if (code === "network") {
@@ -1102,6 +1129,7 @@ function initRecognizer() {
         appState.consecutiveSttFails += 1;
         if (appState.consecutiveSttFails >= 2) {
           $("text-input-bar").classList.remove("hidden");
+          showMicDiag(`⚠️ 목소리가 계속 인식되지 않았어요(${code}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤로 말하기]를 써보세요!`);
           showNotice(
             "Chưa nghe rõ giọng bạn. Bạn có thể bấm ô nhập bên dưới rồi dùng nút 🎤 bàn phím nhé!",
             `목소리가 잘 안 들렸어요(${code}). 아래 입력창을 눌러 키보드 🎤(받아쓰기)로 말하면 100% 됩니다!`,
@@ -1227,6 +1255,28 @@ function bindEvents() {
     bar.classList.toggle("hidden");
     if (!bar.classList.contains("hidden")) $("text-input").focus();
   });
+
+  if ($("btn-mic-unlock")) {
+    $("btn-mic-unlock").addEventListener("click", async () => {
+      stopSpeech();
+      showMicDiag("🔄 마이크 권한·오디오 세션 깨우는 중...");
+      const res = await requestMicPermissionOnly();
+      if (res.ok) {
+        showMicDiag("✅ 마이크 권한·세션 준비 완료! 이제 아래 초록색 🎤 버튼을 눌러 말씀하세요.");
+      } else {
+        showMicDiag(`⚠️ 권한 거부됨(${res.reason}). 아이폰 [설정→Safari→마이크 허용]을 켜거나 오른쪽 [⌨️ 키보드 🎤]로 말하세요.`);
+        $("text-input-bar").classList.remove("hidden");
+      }
+    });
+  }
+
+  if ($("btn-mic-dictation")) {
+    $("btn-mic-dictation").addEventListener("click", () => {
+      hideMicDiag();
+      $("text-input-bar").classList.remove("hidden");
+      $("text-input").focus();
+    });
+  }
 
   $("text-input-form").addEventListener("submit", (e) => {
     e.preventDefault();

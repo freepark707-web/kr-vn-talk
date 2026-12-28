@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=2.9.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -190,6 +190,15 @@
 
     <!-- 하단: 큰 마이크/통화 컨트롤 독 -->
     <footer class="call-dock">
+      <!-- iOS/모바일 마이크 문제 시 바로 보이는 원터치 복구 바 (평소 숨김) -->
+      <div id="mic-diag-bar" class="mic-diag-bar hidden" role="status">
+        <div id="mic-diag-msg" class="mic-diag-msg"></div>
+        <div class="mic-diag-actions">
+          <button id="btn-mic-unlock" type="button" class="diag-btn primary">🔓 마이크 권한 깨우기</button>
+          <button id="btn-mic-dictation" type="button" class="diag-btn">⌨️ 키보드 🎤로 말하기</button>
+        </div>
+      </div>
+
       <div class="dock-controls">
         <button id="btn-keyboard" type="button" class="dock-side-btn" title="키보드로 말하기 · Nhập chữ" aria-label="키보드 입력">
           ⌨️
@@ -264,6 +273,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=2.9.0"></script>
+  <script type="module" src="./src/main.js?v=3.0.0"></script>
 </body>
 </html>
