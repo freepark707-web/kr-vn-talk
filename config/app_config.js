@@ -276,4 +276,37 @@ export const APP_CONFIG = {
     autoRedirect: true,
     sessionGuardKey: "kr_vn_talk_inapp_escaped_v1",
   },
+
+  // 3D 선생님 모드 설정 (기본 = "illust" 일러스트 · 3D 토글 선택 시에만 지연 로드)
+  teacher3d: {
+    defaultMode: "illust",
+    modelUrl: "./assets/models/teacher_casual.glb",
+    targetHeight: 1.72,
+    maxPixelRatio: 2,
+    gestureBlendSpeed: 6.5,
+    camera: {
+      fov: 32,
+      x: 0.0,
+      y: 1.40,
+      z: 1.72,
+      lookAtY: 1.32,
+    },
+    // 방향별 성인 선생님 복장 컬러 (기존 일러스트 톤과 조화)
+    outfits: {
+      vi_to_ko: {
+        topColor: 0x6f8f7b,     // 지연 선생님: 차분한 세이지 그린 가디건
+        bottomColor: 0x3b424c,
+        hairMain: 0x2b221e,
+        hairAccent: 0x3b2f29,
+        skinTone: 0xf1ccb0,
+      },
+      ko_to_vi: {
+        topColor: 0xb66f53,     // 린 선생님: 따뜻한 테라코타 리넨 블라우스
+        bottomColor: 0x3d3834,
+        hairMain: 0x221b18,
+        hairAccent: 0x332722,
+        skinTone: 0xebc2a2,
+      },
+    },
+  },
 };

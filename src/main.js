@@ -60,9 +60,11 @@ const appState = {
   lastTtsEndAt: 0,
   pendingMicStartTimer: null,
   consecutiveSttFails: 0,
+  avatarMode: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.defaultMode) || "illust",
 };
 
 let recognizer = null;
+let teacher3d = null;
 
 function getDirectionConfig(dirId = appState.directionId) {
   const map = APP_CONFIG.directions.items;
@@ -201,6 +203,9 @@ function setTeacherState(nextState) {
   if (img) {
     const src = dirCfg.teacher.avatars[nextState] || dirCfg.teacher.avatars.idle;
     if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+  }
+  if (teacher3d) {
+    teacher3d.setState(nextState);
   }
   if (pill && pillText) {
     pill.dataset.state = nextState;
@@ -821,6 +826,70 @@ function stopCallTimer() {
   }
 }
 
+function renderAvatarModeToggle() {
+  document.querySelectorAll(".avatar-mode-btn").forEach((btn) => {
+    const active = btn.dataset.avatarMode === appState.avatarMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+}
+
+async function setAvatarMode(nextMode) {
+  const mode = nextMode === "3d" ? "3d" : "illust";
+  appState.avatarMode = mode;
+  renderAvatarModeToggle();
+
+  const wrap = $("teacher-3d-wrap");
+  const loading = $("teacher-3d-loading");
+  const img = $("teacher-avatar");
+
+  if (mode === "illust") {
+    if (teacher3d) teacher3d.stop();
+    if (loading) loading.classList.add("hidden");
+    if (wrap) {
+      wrap.classList.add("hidden");
+      wrap.setAttribute("aria-hidden", "true");
+    }
+    if (img) img.classList.remove("hidden");
+    return;
+  }
+
+  // 3D 모드 선택 시에만 Three.js + CC0 GLB 지연 로드 (성능 절약)
+  if (loading) loading.classList.remove("hidden");
+  try {
+    if (!teacher3d) {
+      const mod = await import("./teacher_3d.js?v=2.4.0");
+      teacher3d = mod.createTeacher3DController(wrap);
+    }
+    teacher3d.setDirection(appState.directionId);
+    teacher3d.setState(appState.teacherState);
+    if (wrap) {
+      wrap.classList.remove("hidden");
+      wrap.setAttribute("aria-hidden", "false");
+    }
+    await teacher3d.start();
+    // 로딩 도중 사용자가 다시 일러스트로 되돌린 경우 즉시 중단
+    if (appState.avatarMode !== "3d") {
+      teacher3d.stop();
+      if (wrap) wrap.classList.add("hidden");
+      return;
+    }
+    if (img) img.classList.add("hidden");
+  } catch (_err) {
+    appState.avatarMode = "illust";
+    renderAvatarModeToggle();
+    if (wrap) wrap.classList.add("hidden");
+    if (img) img.classList.remove("hidden");
+    showNotice(
+      "Không tải được chế độ 3D, giữ nguyên hình minh họa.",
+      "3D 선생님을 불러오지 못해 일러스트 모드로 유지합니다.",
+      "warn"
+    );
+  } finally {
+    if (loading) loading.classList.add("hidden");
+  }
+}
+
 function startCall(topic) {
   appState.activeTopic = topic;
   appState.messages = [];
@@ -848,6 +917,12 @@ function startCall(topic) {
   renderLatestTeacherCard(openingMsg);
   renderStarterHints(topic);
   setTeacherState("idle");
+  renderAvatarModeToggle();
+  if (appState.avatarMode === "3d") {
+    setAvatarMode("3d");
+  } else if (teacher3d) {
+    teacher3d.stop();
+  }
 
   if (APP_CONFIG.ui.autoSpeakReply) {
     speakTeacherText(openingMsg.target, false);
@@ -861,6 +936,7 @@ function endCall() {
   }
   stopSpeech();
   if (recognizer) recognizer.abort();
+  if (teacher3d) teacher3d.stop();
   stopCallTimer();
   appState.busy = false;
   appState.consecutiveSttFails = 0;
@@ -1022,6 +1098,17 @@ function initRecognizer() {
 function bindEvents() {
   document.querySelectorAll(".dir-tab").forEach((btn) => {
     btn.addEventListener("click", () => applyDirection(btn.dataset.dir));
+  });
+
+  document.querySelectorAll(".avatar-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setAvatarMode(btn.dataset.avatarMode));
+  });
+
+  window.__krVnTalk3dDebug = () => ({
+    avatarMode: appState.avatarMode,
+    teacherState: appState.teacherState,
+    directionId: appState.directionId,
+    three: teacher3d ? teacher3d.getDebugInfo() : null,
   });
 
   $("btn-end-call").addEventListener("click", endCall);
