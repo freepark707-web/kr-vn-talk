@@ -1,9 +1,12 @@
 // ============================================================================
-// 🛡️ worker/worker.js — Cloudflare Workers 최소 Grok 텍스트 프록시
+// 🛡️ worker/worker.js — Cloudflare Workers Grok 텍스트 프록시 + 무료 Edge Neural TTS (/tts)
 // ★ 보안 원칙:
 //   - Grok API 키는 오직 Cloudflare Secret(env.XAI_API_KEY)에만 보관.
-//   - 프론트엔드/GitHub 저장소/커밋에는 절대 키를 넣지 않습니다.
+//   - /tts 엔드포인트는 Microsoft Edge 무료 뉴럴 보이스(ko-KR-SunHiNeural / vi-VN-HoaiMyNeural)
+//     전용으로 API 키가 전혀 필요 없습니다!
 // ============================================================================
+
+import { synthesizeEdgeTtsMp3 } from "./edge_tts.js";
 
 const XAI_ENDPOINT = "https://api.x.ai/v1/chat/completions";
 
@@ -34,8 +37,9 @@ function buildCorsHeaders(request, env) {
 
   return {
     "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Expose-Headers": "X-TTS-Voice",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -60,7 +64,56 @@ export default {
 
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
-      return jsonResponse({ ok: true, service: "kr-vn-talk-proxy" }, 200, cors);
+      return jsonResponse({ ok: true, service: "kr-vn-talk-proxy", tts: "edge-neural" }, 200, cors);
+    }
+
+    // ------------------------------------------------------------------------
+    // 🎙️ 무료 Microsoft Edge Neural TTS 엔드포인트 (POST /tts 또는 GET /tts)
+    //   - 키 불필요 (0원) · audio/mpeg(mp3) 직접 반환
+    //   - 보이스: ko-KR-SunHiNeural / ko-KR-InJoonNeural / vi-VN-HoaiMyNeural / vi-VN-NamMinhNeural
+    // ------------------------------------------------------------------------
+    if (url.pathname === "/tts" && (request.method === "POST" || request.method === "GET")) {
+      try {
+        let params = {};
+        if (request.method === "POST") {
+          params = await request.json();
+        } else {
+          params = {
+            text: url.searchParams.get("text") || "",
+            lang: url.searchParams.get("lang") || "ko-KR",
+            voice: url.searchParams.get("voice") || "",
+            rate: url.searchParams.get("rate") || "+0%",
+            pitch: url.searchParams.get("pitch") || "+0Hz",
+          };
+        }
+        const text = String(params.text || "").trim().slice(0, 1200);
+        if (!text) {
+          return jsonResponse({ error: "empty_tts_text" }, 400, cors);
+        }
+        const { mp3, voice } = await synthesizeEdgeTtsMp3({
+          text,
+          voice: params.voice || "",
+          lang: params.lang || "ko-KR",
+          rate: params.rate ?? "+0%",
+          pitch: params.pitch || "+0Hz",
+          timeoutMs: 10000,
+        });
+        return new Response(mp3, {
+          status: 200,
+          headers: {
+            "Content-Type": "audio/mpeg",
+            "Cache-Control": "public, max-age=3600",
+            "X-TTS-Voice": voice,
+            ...cors,
+          },
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: "edge_tts_failed", detail: String((err && err.message) || err) },
+          502,
+          cors
+        );
+      }
     }
 
     if (request.method !== "POST") {

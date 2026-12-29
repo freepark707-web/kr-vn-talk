@@ -4,9 +4,9 @@
 // ★ 추가 LLM 호출 0% — 선생님 응답에 붙은 숨은 <<MEM>>...<<END>> 태그를 파싱·제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
-import { romanizeKorean } from "./romanize.js?v=20.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=20.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
+import { romanizeKorean } from "./romanize.js?v=22.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=22.0.0";
 
 function escapeRegExp(str) {
   return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

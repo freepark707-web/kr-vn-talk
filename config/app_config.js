@@ -6,7 +6,6 @@
 
 export const APP_CONFIG = {
   topicsUrl: "./data/topics.json",
-  guidedLessonsUrl: "./data/guided_lessons.json",
 
   // Cloudflare Workers 프록시 설정 (형님의 기존 배포 완료 Worker 자동 연결)
   proxy: {
@@ -188,7 +187,6 @@ export const APP_CONFIG = {
         id: "starter",
         labelKo: "완전기초",
         labelVi: "유아·입문",
-        conversationMode: "free",
         nativeRatio: 0.80,
         targetRatio: 0.20,
         descKo: "완전기초(유아·입문) · 5살도 알아듣게 아주 짧고 쉽게 · 느긋한 수다",
@@ -205,7 +203,6 @@ export const APP_CONFIG = {
         id: "beginner",
         labelKo: "초급",
         labelVi: "Sơ cấp",
-        conversationMode: "free",
         nativeRatio: 0.60,
         targetRatio: 0.40,
         descKo: "초급 · 편한 일상 수다 + 궁금한 표현 자연스럽게 물어보고 배우기",
@@ -244,8 +241,24 @@ export const APP_CONFIG = {
     temperature: 0.65,
   },
 
-  // 브라우저 내장 무료 TTS (kr-vn-tutor/app.js 로직 복사·양방향화 + 사용자 속도 직접 지정)
+  // 🎙️ 1순위: 무료 Microsoft Edge 뉴럴 TTS (Cloudflare Worker /tts · Praktika급 자연 목소리)
+  //    2순위(자동 폴백): 브라우저 내장 SpeechSynthesis (Edge-TTS 지연/실패 시 무중단 전환)
   tts: {
+    neural: {
+      enabled: true,
+      url: "https://proud-brook-b962.freepark707.workers.dev/tts",
+      storageKey: "kr_vn_talk_tts_url_v1",
+      timeoutMs: 9500,
+      voices: {
+        "ko-KR": "ko-KR-SunHiNeural",
+        "vi-VN": "vi-VN-HoaiMyNeural",
+      },
+      altVoices: {
+        "ko-KR": "ko-KR-InJoonNeural",
+        "vi-VN": "vi-VN-NamMinhNeural",
+      },
+      maxCacheEntries: 48,
+    },
     lang: "ko-KR",
     normalRate: 0.92,
     slowMultiplier: 0.78,
@@ -256,9 +269,9 @@ export const APP_CONFIG = {
     viMinSlowRate: 0.86, // 베트남어 천천히 재생도 0.86 하한 유지
     pitch: 1.0,
     volume: 1.0,
-    maxChunkLen: 320,
+    maxChunkLen: 900,
     androidPostCancelDelayMs: 120,
-    utterTimeoutMs: 16000,
+    utterTimeoutMs: 25000,
     defaultSpeedId: "auto",
     speedOptions: [
       { id: "auto", rate: null, label: "자동" },

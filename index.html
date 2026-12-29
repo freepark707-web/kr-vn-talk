@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=20.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=22.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -217,15 +217,6 @@
         <!-- 내가 말한 내용 실시간 에코 -->
         <div id="user-echo" class="user-echo hidden" aria-live="polite"></div>
 
-        <!-- 입문/초급1 전용 가이드 모드 플로팅 바 (초급2/중급에선 자동 숨김) -->
-        <div id="guided-bar" class="guided-bar hidden" role="region" aria-label="가이드 모드 진행">
-          <div class="guided-bar-left">
-            <span id="guided-step-badge" class="guided-step-badge">① 따라 말하기</span>
-            <span id="guided-counter" class="guided-counter">1 / 5</span>
-          </div>
-          <button id="btn-guided-next" type="button" class="guided-next-btn">다음 문장 ⏭️</button>
-        </div>
-
         <!-- 실시간 영상통화 자막 카드 (한글 + 로마자 + VN 뜻 + 듣기/천천히) -->
         <article id="teacher-speech-card" class="teacher-card" aria-live="polite">
           <div class="teacher-card-head">
@@ -244,9 +235,6 @@
           <div id="t-vi" class="t-vi">Xin chào!</div>
           <div id="t-correction" class="t-correction hidden"></div>
         </article>
-
-        <!-- 입문/초급1 가이드 모드: 따라 말하기 / 단어 1개 퀴즈 플로팅 필 -->
-        <div id="guided-action-area" class="guided-action-area hidden" aria-live="polite"></div>
 
         <!-- 초보용 시작 대답 힌트 (첫 턴에 가볍게 표시) -->
         <div id="starter-hints" class="starter-hints hidden"></div>
@@ -384,6 +372,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=20.0.0"></script>
+  <script type="module" src="./src/main.js?v=22.0.0"></script>
 </body>
 </html>

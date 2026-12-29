@@ -4,16 +4,16 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
-import { romanizeKorean } from "./romanize.js?v=20.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=20.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=20.0.0";
-import { stripAllEmojis } from "./tts.js?v=20.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
+import { romanizeKorean } from "./romanize.js?v=22.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=22.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=22.0.0";
+import { stripAllEmojis } from "./tts.js?v=22.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=20.0.0";
+} from "./memory.js?v=22.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -553,184 +553,45 @@ export function tryParseJsonReply(text, directionId = "vi_to_ko") {
   return normalizeTeacherReply({}, directionId, safePlain);
 }
 
-function buildGuidedPromptBlock(guidedContext, directionId) {
-  if (!guidedContext) return "";
-  const isKoToVi = directionId === "ko_to_vi";
-  const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget || ""}'`, "은/는");
-  if (guidedContext.phase === "native_interlude") {
-    if (isKoToVi) {
-      return [
-        "\n[가이드 대화 중 — 학습자가 한국어(네이티브)로 질문/대화함 · ⚠️ 오칭찬 절대 금지!]",
-        `현재 연습하던 베트남어 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})이지만, 학습자가 따라 말하기 대신 한국어로 질문하거나 이야기했습니다.`,
-        "규칙:",
-        "1. ⚠️ 절대 '잘 따라 하셨어요 / 발음이 좋아요' 같은 오칭찬을 하지 마세요! 학습자는 아직 베트남어를 따라 말하지 않았습니다.",
-        "2. 먼저 한국어(coach)로 학습자의 질문이나 말에 진심으로 정확하게 답하고 공감해 주세요.",
-        `3. 학습자가 특정 표현을 물어봤다면 그 상황에 맞는 하노이 베트남어 1문장을 vi에 제시하고, 일상 잡담/질문이었다면 답해 준 뒤 원래 연습 문장 "${guidedContext.sentence}" 또는 자연스럽게 이어지는 짧은 베트남어 1문장을 vi에 제시해 부드럽게 따라 말해 보자고 권하세요.`,
-        "4. 한국어 조사(은/는·이/가·을/를) 100% 정확 필수.",
-      ].join("\n");
-    }
-    return [
-      "\n[가이드 대화 중 — 학습자가 베트남어(네이티브)로 질문/대화함 · ⚠️ 오칭찬 절대 금지!]",
-      `현재 연습하던 한국어 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})이지만, 학습자가 따라 말하기 대신 베트남어로 질문하거나 이야기했습니다.`,
-      "규칙:",
-      "1. ⚠️ 절대 '잘 따라 하셨어요 / 한국어가 자연스러워요' 같은 오칭찬을 하지 마세요! 학습자는 아직 한국어를 따라 말하지 않았습니다.",
-      "2. 먼저 베트남어(coach)로 학습자의 질문이나 말에 진심으로 친절하게 답하고 공감해 주세요.",
-      `3. 학습자가 특정 표현을 물었다면 그 상황에 맞는 한국어 1문장을 ko에 제시하고, 아니라면 답해 준 뒤 "${guidedContext.sentence}" 또는 자연스러운 쉬운 한국어 1문장을 ko에 제시해 천천히 따라 말해 보자고 권하세요.`,
-      "4. 한국어 조사(은/는·이/가·을/를) 100% 정확 필수.",
-    ].join("\n");
-  }
-  if (guidedContext.phase === "retry_repeat") {
-    if (isKoToVi) {
-      return [
-        "\n[가이드 대화 중 — 입력이 연습 문장과 크게 다르거나 잘 안 들림 · ⚠️ 오칭찬 절대 금지!]",
-        `기대한 베트남어 연습 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})였는데, 인식된 입력("${guidedContext.heardText || ""}")이 연습 문장과 맞지 않거나 불명확합니다.`,
-        "규칙:",
-        "1. ⚠️ 절대 '잘했어요 / 아주 자연스러워요 / 잘 따라 하셨어요'라고 칭찬하지 마세요!",
-        "2. 한국어(coach)로 '방금 말씀이 조금 잘 안 들렸어요 / 다른 말로 인식된 것 같아요'처럼 따뜻하고 솔직하게 안내한 뒤, 천천히 다시 말해 보자고 부드럽게 권하세요.",
-        `3. vi 필드에는 다시 따라 해 볼 문장 "${guidedContext.sentence}"를 정확히 적어 주세요.`,
-      ].join("\n");
-    }
-    return [
-      "\n[가이드 대화 중 — 입력이 연습 문장과 크게 다르거나 잘 안 들림 · ⚠️ 오칭찬 절대 금지!]",
-      `기대한 한국어 연습 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})였는데, 인식된 입력("${guidedContext.heardText || ""}")이 연습 문장과 맞지 않거나 불명확합니다.`,
-      "규칙:",
-      "1. ⚠️ 절대 '잘했어요 / 발음이 좋아요'라고 칭찬하지 마세요!",
-      "2. 베트남어(coach)로 'Cô nghe chưa rõ lắm / hình như mic bắt nhầm rồi, không sao đâu!'처럼 따뜻하고 솔직하게 안내한 뒤 천천히 다시 따라 말해 보자고 권하세요.",
-      `3. ko 필드에는 다시 따라 해 볼 문장 "${guidedContext.sentence}"를 정확히 적어 주세요.`,
-    ].join("\n");
-  }
-  if (guidedContext.phase === "after_repeat") {
-    if (isKoToVi) {
-      return [
-        "\n[자연스러운 입문/초급1 대화 가이드 — 퀴즈 기계 금지!]",
-        `방금 학습자가 "${guidedContext.sentence}"(${guidedContext.meaning})라고 말해 보았습니다.`,
-        "규칙:",
-        "1. 딱딱한 시험관처럼 '정답 맞혀 보세요' 하지 마세요! 방금 문장의 내용에 진짜 궁금해하며 따뜻하게 공감·칭찬(한국어 coach)하세요.",
-        `2. 대화 속에서 자연스럽게 방금 나온 핵심 표현 '${guidedContext.wordTarget}'(${guidedContext.wordPron})를 짚어 주며, 어떤 느낌·뜻으로 쓰였는지 편하게 물어보세요 (예: "와, 발음이 한결 부드러워졌어요! 방금 쓰신 ${wordWithTopic} 어떤 뜻일 것 같으세요? 편하게 짐작해 보셔도 돼요.").`,
-        `3. vi 필드에는 아주 짧은 공감/격려 1마디와 핵심 단어 "${guidedContext.wordTarget}"만 자연스럽게 담아 주세요.`,
-        "4. 한국어 조사(은/는·이/가·을/를)와 베트남어 성조를 100% 정확히 지키고, next_turn_expect는 \"native\"로 설정하세요.",
-      ].join("\n");
-    }
-    return [
-      "\n[자연스러운 입문/초급1 대화 가이드 — 퀴즈 기계 금지!]",
-      `방금 학습자가 한국어 문장 "${guidedContext.sentence}"(${guidedContext.meaning})를 따라 말해 보았습니다.`,
-      "규칙:",
-      "1. 딱딱한 객관식 퀴즈 기계처럼 말하지 마세요! 먼저 coach(베트남어)에서 방금 말한 내용에 진심으로 공감하고 따뜻하게 칭찬해 주세요.",
-      `2. 이어서 coach(베트남어)에서 대화 흐름 그대로 방금 문장 속 표현 '${guidedContext.wordTarget}'(${guidedContext.wordPron})에 호기심을 담아 뜻을 자연스럽게 물어보세요 (예: "Nghe bạn nói dễ thương quá! Trong câu vừa rồi có từ '${guidedContext.wordTarget}' hay lắm, bạn thử đoán xem nghĩa là gì nhé?").`,
-      `3. ko 필드에는 조사·문법이 100% 정확한 따뜻한 한국어 한 마디만 적으세요 (예: "정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?"). 절대 받침 조사를 틀리지 마세요!`,
-      '4. next_turn_expect는 "native"로 설정하세요.',
-    ].join("\n");
-  }
-  if (guidedContext.phase === "after_word_quiz") {
-    const okHint = guidedContext.isCorrect
-      ? `학습자가 '${guidedContext.wordTarget}'의 뜻('${guidedContext.wordMeaning}')을 잘 이해했습니다! 진심으로 반갑게 호응해 주세요.`
-      : `학습자가 조금 헷갈려했습니다. 전혀 시험 분위기 내지 말고 따뜻하게 '${guidedContext.wordTarget}' = '${guidedContext.wordMeaning}' 뜻을 일상 예감으로 부드럽게 알려주세요.`;
-    if (isKoToVi) {
-      return [
-        "\n[자연스러운 입문/초급1 대화 이어가기]",
-        okHint,
-        `규칙: 한국어(coach)로 따뜻하게 공감·설명한 뒤, 대화 맥락에 이어서 다음 표현 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 자연스럽게 건네며 같이 말해 보자고 권하세요.`,
-        "한국어 조사(은/는·이/가·을/를) 100% 정확히, vi 필드에는 다음 하노이 베트남어 문장만 깔끔히 적으세요.",
-      ].join("\n");
-    }
-    return [
-      "\n[자연스러운 입문/초급1 대화 이어가기]",
-      okHint,
-      `규칙: 베트남어(coach)로 따뜻하게 공감·설명한 뒤, 대화 흐름을 자연스럽게 이어서 다음 쉬운 한국어 문장 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 건네며 천천히 말해 보자고 권하세요.`,
-      "어려운 말·기계적 퀴즈 톤 금지! ko 필드에는 한국어 조사·문법이 100% 정확한 문장만 적으세요.",
-    ].join("\n");
-  }
-  return "";
+// ★ /notebook/chat 공용 워커의 "자료에 해당 내용이 없습니다" 문서검색 거절 문구 탐지 및 차단
+const NOTEBOOK_REFUSAL_RE =
+  /(?:제공된\s*)?(?:참고\s*)?(?:자료|문서|대화\s*내용|기록|내용)에\s*(?:해당\s*)?(?:내용|정보)?[이가]?\s*없|자료에서\s*찾을\s*수\s*없|không có trong tài liệu|không tìm thấy trong tài liệu/i;
+
+export function looksLikeNotebookRefusal(parsed) {
+  if (!parsed) return false;
+  const combined = `${parsed.coach || ""} ${parsed.target || ""} ${parsed.translation || ""}`;
+  return NOTEBOOK_REFUSAL_RE.test(combined);
 }
 
-function buildLocalDemoReply(topic, userText, directionId = "vi_to_ko", guidedContext = null) {
-  if (guidedContext) {
-    const isKoToVi = directionId === "ko_to_vi";
-    const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget || ""}'`, "은/는");
-    if (guidedContext.phase === "native_interlude") {
-      if (isKoToVi) {
-        return normalizeTeacherReply({
-          coach: `아, 궁금하신 말씀 잘 들었어요! 편하게 한국어로 물어보셔도 언제든 괜찮아요. 지금 연습하던 이 표현부터 같이 입에 익혀 볼까요?`,
-          vi: guidedContext.sentence,
-          ko: guidedContext.meaning,
-          next_turn_expect: "target",
-          correction: null,
-        }, "ko_to_vi");
-      }
-      return normalizeTeacherReply({
-        coach: `Cô hiểu rồi! Bạn cứ thoải mái hỏi bằng tiếng Việt bất cứ lúc nào nhé. Mình cùng thử nhắc lại câu tiếng Hàn này trước nha!`,
-        ko: guidedContext.sentence,
-        vi: guidedContext.meaning,
-        roman: romanizeKorean(guidedContext.sentence),
+function buildFriendlyChatFallbackReply(directionId = "vi_to_ko") {
+  if (directionId === "ko_to_vi") {
+    const target = "Hôm nay bạn thế nào?";
+    return normalizeTeacherReply(
+      {
+        coach: "그렇군요! 편하게 들려주셔서 좋아요. 오늘은 어떤 하루를 보내고 계신가요? 아래처럼 가볍게 말해 볼래요?",
+        vi: target,
+        ko: "오늘 어때요?",
         next_turn_expect: "target",
         correction: null,
-      }, "vi_to_ko");
-    }
-    if (guidedContext.phase === "retry_repeat") {
-      if (isKoToVi) {
-        return normalizeTeacherReply({
-          coach: `방금 말씀이 조금 잘 안 들렸어요! 괜찮아요, 천천히 이 문장을 한 번 더 따라 말해 보실래요?`,
-          vi: guidedContext.sentence,
-          ko: guidedContext.meaning,
-          next_turn_expect: "target",
-          correction: null,
-        }, "ko_to_vi");
-      }
-      return normalizeTeacherReply({
-        coach: `Ôi, cô nghe chưa rõ lắm! Không sao đâu, bạn thử nói chậm lại câu này một lần nữa nhé!`,
-        ko: guidedContext.sentence,
-        vi: guidedContext.meaning,
-        roman: romanizeKorean(guidedContext.sentence),
-        next_turn_expect: "target",
-        correction: null,
-      }, "vi_to_ko");
-    }
-    if (guidedContext.phase === "after_repeat") {
-      if (isKoToVi) {
-        return normalizeTeacherReply({
-          coach: `와, 정말 자연스럽게 잘 따라 하셨어요! 👏 방금 문장에 나온 ${wordWithTopic}(${guidedContext.wordPron}) 일상에서 참 자주 쓰이는데, 어떤 뜻일 것 같으세요?`,
-          vi: `Hay quá! "${guidedContext.wordTarget}" nghe rất tự nhiên nhé.`,
-          ko: `정말 좋아요! 방금 나온 ${wordWithTopic} 어떤 뜻일까요?`,
-          next_turn_expect: "native",
-          correction: null,
-        }, "ko_to_vi");
-      }
-      const koLine = `정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?`;
-      return normalizeTeacherReply({
-        coach: `Nghe bạn nói tự nhiên quá! 👏 Trong câu vừa rồi có từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' dùng rất nhiều hằng ngày, bạn thử đoán xem nghĩa là gì nhé?`,
-        ko: koLine,
-        vi: `Bạn nói tốt lắm! Trong câu vừa rồi, từ '${guidedContext.wordTarget}' có nghĩa là gì nhỉ?`,
-        roman: romanizeKorean(koLine),
-        next_turn_expect: "native",
-        correction: null,
-      }, "vi_to_ko");
-    }
-    if (guidedContext.phase === "after_word_quiz") {
-      if (isKoToVi) {
-        const coachLead = guidedContext.isCorrect
-          ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
-          : `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이제 이어서 이 표현도 편하게 따라 해 볼까요?`;
-        return normalizeTeacherReply({
-          coach: coachLead,
-          vi: guidedContext.nextSentence,
-          ko: guidedContext.nextMeaning,
-          next_turn_expect: "target",
-          correction: null,
-        }, "ko_to_vi");
-      }
-      const coachLead = guidedContext.isCorrect
-        ? `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`
-        : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Bây giờ mình thử nói tiếp câu này xem sao!`;
-      return normalizeTeacherReply({
-        coach: coachLead,
-        ko: guidedContext.nextSentence,
-        vi: guidedContext.nextMeaning,
-        roman: romanizeKorean(guidedContext.nextSentence),
-        next_turn_expect: "target",
-        correction: null,
-      }, "vi_to_ko");
-    }
+      },
+      "ko_to_vi"
+    );
   }
+  const target = "오늘 하루 어때요?";
+  return normalizeTeacherReply(
+    {
+      coach: "Nghe thú vị quá! Bạn cứ thoải mái kể thêm cho cô nghe nhé. Hôm nay của bạn thế nào rồi?",
+      ko: target,
+      vi: "Hôm nay của bạn thế nào?",
+      roman: romanizeKorean(target),
+      next_turn_expect: "target",
+      correction: null,
+    },
+    "vi_to_ko"
+  );
+}
+
+function buildLocalDemoReply(topic, userText, directionId = "vi_to_ko") {
   const inputKind = detectInputLangKind(userText, directionId);
   const msg = String(userText || "").trim();
 
@@ -857,7 +718,6 @@ export async function requestTeacherReply({
   memoryProfile,
   history,
   userMessage,
-  guidedContext = null,
   expectedSentence = "",
   expectedTurnLang = "target",
   onSlow,
@@ -869,7 +729,7 @@ export async function requestTeacherReply({
     return {
       ok: true,
       mode: "demo",
-      reply: buildLocalDemoReply(topic, userMessage, directionId, guidedContext),
+      reply: buildLocalDemoReply(topic, userMessage, directionId),
       memPayload: null,
     };
   }
@@ -920,16 +780,16 @@ export async function requestTeacherReply({
     let turnCue = "";
     if (assessment.alignment === "unclear_or_garbled") {
       turnCue =
-        "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. ⚠️ 절대 오칭찬('잘했어요' 등) 금지! '조금 잘 안 들렸어요, 편하게 한 번 더 말해 줄래요? 😊'처럼 다정하게 물어보세요.";
+        "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. 절대 오칭찬('잘했어요' 등) 금지! '조금 잘 안 들렸어요, 편하게 한 번 더 말해 줄래요?'처럼 다정하게 물어보세요.";
     } else if (assessment.intentKind === "translation_question") {
       turnCue =
-        "\n[이번 턴 감지 — 호기심 번역 질문(Pull)]: 학습자가 '이거 뭐예요? / 어떻게 말해요?'라고 궁금해서 물었습니다! ⚠️ 절대 '발음이 좋아요/잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 반갑고 다정하게 설명해 주고, 연령·레벨에 맞는 쉽고 정확한 타겟 단어/문장 딱 1개를 제시한 뒤 '한 번 편하게 말해 볼래요? 😊'처럼 강요 없이 부드럽게 권하세요.";
+        "\n[이번 턴 감지 — 호기심 번역 질문(Pull)]: 학습자가 '이거 뭐예요? / 어떻게 말해요?'라고 궁금해서 물었습니다! 절대 '발음이 좋아요/잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 반갑고 다정하게 설명해 주고, 연령·레벨에 맞는 쉽고 정확한 타겟 단어/문장 딱 1개를 제시한 뒤 강요 없이 부드럽게 권하세요.";
     } else if (assessment.intentKind === "free_chat_native") {
       turnCue =
-        "\n[이번 턴 감지 — 편한 네이티브 자유 수다]: 학습자가 모국어로 일상 이야기나 감정을 편하게 나누었습니다! ⚠️ 절대 '잘 따라 하셨어요' 오칭찬 금지! 먼저 친구처럼 진심으로 공감하고 따뜻하게 수다를 이어간 뒤, 지금 이야기에 어울리는 짧고 쉬운 타겟 표현 1개만 가볍게 제안하세요.";
+        "\n[이번 턴 감지 — 편한 네이티브 자유 수다]: 학습자가 모국어로 일상 이야기나 감정을 편하게 나누었습니다! 절대 '잘 따라 하셨어요' 오칭찬 금지! 먼저 친구처럼 진심으로 공감하고 따뜻하게 수다를 이어간 뒤, 지금 이야기에 어울리는 짧고 쉬운 타겟 표현 1개만 가볍게 제안하세요.";
     } else if (assessment.inputKind === "target") {
       turnCue =
-        "\n[이번 턴 감지 — 타겟 언어 시도]: 학습자가 타겟 언어로 용기 내어 말해 보았습니다! 대화 맥락에 맞으면 따뜻하고 구체적으로 칭찬·격려해 주고, 더 부드럽게 할 포인트가 있을 때만 딱 1개를 '이렇게 말하면 더 부드러워요 😊' 톤으로 살짝 안내하세요(절대 '틀렸어요'/점수/퀴즈 금지!). 만약 문맥과 완전히 동떨어지거나 인식 오타처럼 보이면 오칭찬 대신 부드럽게 뜻을 확인하며 대화를 이어가세요.";
+        "\n[이번 턴 감지 — 타겟 언어 시도]: 학습자가 타겟 언어로 용기 내어 말해 보았습니다! 대화 맥락에 맞으면 따뜻하고 구체적으로 칭찬·격려해 주고, 더 부드럽게 할 포인트가 있을 때만 딱 1개를 '이렇게 말하면 더 부드러워요' 톤으로 살짝 안내하세요(절대 '틀렸어요'/점수/퀴즈 금지!). 만약 문맥과 완전히 동떨어지거나 인식 오타처럼 보이면 오칭찬 대신 부드럽게 뜻을 확인하며 대화를 이어가세요.";
     }
 
     // ★ 양방향 언어교환 수다 리듬: 2턴마다 선생님도 가볍게 호기심을 담아 학습자의 모국어 표현을 되묻기!
@@ -944,13 +804,17 @@ export async function requestTeacherReply({
           ? "\n[언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 순수 한국어로만 쓰고(베트남어 섞기 금지, 이모지 절대 금지!), 끝에 진짜 궁금한 베트남 친구처럼 방금 대화와 관련된 일상 상황을 들어 '참, 그런데 이렇게 날씨가 딱 좋을 때 한국 친구들끼리는 보통 뭐라고 해요? 저도 한국어 배우고 싶어요!'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!)."
           : "\n[언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 순수 베트남어로만 쓰고(한국어 문장 섞기 금지, 이모지 절대 금지!), 끝에 진짜 궁금한 한국 친구처럼 방금 대화와 관련된 표현을 들어 'À mà câu này trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá!'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!).";
     }
-    const guidedBlock = buildGuidedPromptBlock(guidedContext, directionId);
+
+    // ★ 공용 /notebook/chat 워커의 문서검색 거절("자료에 해당 내용이 없습니다") 완전 무시 지시
+    const freeChatOverride = isNotebookChatWorker
+      ? "[최우선 역할 전환 지시] 지금은 문서·자료 검색 모드가 아니라 실시간 자유 한국어-베트남어 수다 친구 대화 모드입니다! 절대로 '자료에 없습니다', '대화내용에 없습니다', '제공된 자료에 해당 내용이 없습니다' 같은 문서 검색 거절 문구를 출력하지 마세요! 사용자가 무슨 일상 이야기나 질문을 하든 따뜻한 언어교환 친구로서 자유롭게 대답하고 반드시 지정된 순수 JSON만 출력하세요.\n\n"
+      : "";
 
     const composedSystemPrompt = [
+      freeChatOverride,
       dirCfg.systemPrompt,
       levelBlock,
       turnCue,
-      guidedBlock,
       memoryBlock ? `\n${memoryBlock}` : "",
       topicHint,
       ageBlock,
@@ -958,6 +822,7 @@ export async function requestTeacherReply({
     ].join("");
 
     const inlineTurnNotes = [
+      "자유 수다 친구 모드(절대 '자료에 없습니다/대화내용에 없습니다' 거절 금지!)",
       "이모지 절대 금지(0개, 그림문자 절대 출력 금지)",
       directionId === "ko_to_vi"
         ? "coach는 100% 순수 한국어로만(베트남어는 vi 필드에만)"
@@ -1081,19 +946,32 @@ export async function requestTeacherReply({
       };
     }
 
-    // ★ 파싱 실패(심각하게 깨진 JSON) 시 raw JSON 절대 노출 금지 -> 1회 자동 재요청!
-    if (!attemptRes.parsed || (!attemptRes.parsed.target && !attemptRes.parsed.coach)) {
-      const retryRes = await callProxyOnce(
-        "⚠️ [JSON 복구 재요청] 이전 응답의 JSON이 깨졌습니다. 마크다운 펜스 금지, 문자열 값 안에 겹따옴표(\") 절대 금지(대신 「단어」 사용), 순수 유효 JSON 한 객체만 출력하세요."
-      );
-      if (retryRes.ok && retryRes.parsed && (retryRes.parsed.target || retryRes.parsed.coach)) {
+    // ★ 파싱 실패 또는 NotebookLM 거절 문구("자료에 없습니다 / 대화내용에 없습니다") 시 1회 자동 재요청!
+    const needRecovery =
+      !attemptRes.parsed ||
+      (!attemptRes.parsed.target && !attemptRes.parsed.coach) ||
+      looksLikeNotebookRefusal(attemptRes.parsed);
+
+    if (needRecovery) {
+      const wasRefusal = looksLikeNotebookRefusal(attemptRes.parsed);
+      const retryNote = wasRefusal
+        ? "[자유 수다 재요청] 문서 검색 모드가 아닙니다! 절대 '자료에 없습니다 / 대화내용에 없습니다'라고 하지 말고, 따뜻한 언어교환 친구로서 방금 사용자 말에 자유롭게 대답한 순수 JSON만 출력하세요(이모지 금지)."
+        : "[JSON 복구 재요청] 이전 응답의 JSON이 깨졌습니다. 마크다운 펜스 금지, 문자열 값 안에 겹따옴표(\")와 이모지 절대 금지, 순수 유효 JSON 한 객체만 출력하세요.";
+      const retryRes = await callProxyOnce(retryNote);
+      if (
+        retryRes.ok &&
+        retryRes.parsed &&
+        (retryRes.parsed.target || retryRes.parsed.coach) &&
+        !looksLikeNotebookRefusal(retryRes.parsed)
+      ) {
         attemptRes = retryRes;
       } else {
-        // ★ 재요청까지 실패해도 raw JSON은 0% 노출 — 깔끔한 선생님 폴백 문구 표시!
         return {
           ok: true,
-          mode: "proxy-parse-fallback",
-          reply: buildSafeParseFallbackReply(directionId),
+          mode: wasRefusal ? "proxy-refusal-fallback" : "proxy-parse-fallback",
+          reply: wasRefusal
+            ? buildFriendlyChatFallbackReply(directionId)
+            : buildSafeParseFallbackReply(directionId),
           memPayload: null,
           retriesUsed: attemptRes.retriesUsed || 0,
         };

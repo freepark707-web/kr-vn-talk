@@ -1,14 +1,14 @@
 // ============================================================================
-// 🔊 src/tts.js — 브라우저 내장 무료 양방향 TTS (한국어 ko-KR / 베트남어 vi-VN)
-// ★ v20.0.0 개선:
-//   1) 이모지·그림문자 100% 제거 공용 함수(stripAllEmojis) + TTS 전용 정제(sanitizeTextForTts)
-//   2) 베트남어 단음절 뚝뚝 끊김 근본 해결:
-//      - vi-VN 자연 속도 하한 보장(normal >= 1.0, slow >= 0.86, iOS 0.92 감속 미적용)
-//      - 모바일(Android/iOS)에서 끊기는 -network 스트리밍 보이스 대신 localService 온디바이스 보이스 최우선
-//      - 연속 같은 언어 1 utterance 병합 + 언어 전환 시에만 깔끔한 80ms 엔진 전환 안정화
+// 🔊 src/tts.js — Praktika급 무료 Microsoft Edge 뉴럴 TTS + 브라우저 SpeechSynthesis 자동 폴백
+// ★ v22.0.0 아키텍처:
+//   1) 1순위: Cloudflare Worker /tts (Microsoft Edge Neural: ko-KR-SunHiNeural / vi-VN-HoaiMyNeural)
+//      - 이모지·기호 100% 사전 정제(sanitizeTextForTts, Unicode 16.0 전체 커버)
+//      - 연속 같은 언어 구간 병합 + 다중 구간 병렬 프리패치 -> 단일 <audio> 0ms 틈 없이 이어 재생
+//      - iOS Safari / Zalo WKWebView 자동재생 제스처 잠금 해제 + WebAudio AnalyserNode 립싱크 직결
+//   2) 2순위(자동 폴백): /tts 실패·지연·미배포(404) 시 기존 브라우저 SpeechSynthesis로 무중단 폴백
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&
@@ -20,14 +20,126 @@ const IS_ANDROID =
 
 const IS_MOBILE = IS_IOS || IS_ANDROID;
 
+// iOS Safari / Zalo WKWebView 사용자 제스처 내 <audio> 잠금 해제용 44바이트 무음 WAV
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
 let speechSynthUnlocked = false;
+let audioElementUnlocked = false;
+let sharedAudioEl = null;
+let activeAudioUrl = null;
+let activeFetchControllers = new Set();
 let speakToken = 0;
 let pendingDone = null;
 let voicesCache = [];
 let voicesListenerBound = false;
+let neural404CooldownUntil = 0;
+let lastTtsMeta = { engine: "idle", voice: null, segments: [], fallbackReason: null };
+
+// LRU 인메모리 MP3 Blob 캐시 (재듣기 0ms 즉시 재생)
+const neuralBlobCache = new Map();
+
+function getNeuralCfg() {
+  return (APP_CONFIG.tts && APP_CONFIG.tts.neural) || {};
+}
+
+export function getActiveNeuralTtsUrl() {
+  const nCfg = getNeuralCfg();
+  if (nCfg.enabled === false) return "";
+  try {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const q = (params.get("tts") || "").trim();
+      if (q === "off" || q === "0" || q === "browser") return "";
+      if (q && /^https?:\/\//i.test(q)) {
+        neural404CooldownUntil = 0;
+        return q;
+      }
+      if (nCfg.storageKey) {
+        const saved = (localStorage.getItem(nCfg.storageKey) || "").trim();
+        if (saved === "off") return "";
+        if (saved && /^https?:\/\//i.test(saved)) return saved;
+      }
+    }
+  } catch (_e) {
+    /* ignore */
+  }
+  return String(nCfg.url || "").trim();
+}
+
+export function resolveNeuralVoiceForLang(lang = "ko-KR", { alt = false } = {}) {
+  const nCfg = getNeuralCfg();
+  const isVi = String(lang || "").toLowerCase().startsWith("vi");
+  const key = isVi ? "vi-VN" : "ko-KR";
+  const table = alt ? nCfg.altVoices : nCfg.voices;
+  if (table && table[key]) return table[key];
+  return isVi ? "vi-VN-HoaiMyNeural" : "ko-KR-SunHiNeural";
+}
+
+export function rateToEdgePercent(rateFloat) {
+  const num = Number(rateFloat);
+  if (!Number.isFinite(num) || num <= 0) return "+0%";
+  const pct = Math.max(-35, Math.min(35, Math.round((num - 1.0) * 100)));
+  return `${pct >= 0 ? "+" : ""}${pct}%`;
+}
+
+export function getTtsAudioElement() {
+  if (typeof document === "undefined") return null;
+  if (!sharedAudioEl) {
+    sharedAudioEl = document.createElement("audio");
+    sharedAudioEl.id = "kr-vn-neural-tts-audio";
+    sharedAudioEl.setAttribute("playsinline", "");
+    sharedAudioEl.setAttribute("webkit-playsinline", "");
+    sharedAudioEl.preload = "auto";
+    sharedAudioEl.crossOrigin = "anonymous";
+    sharedAudioEl.style.display = "none";
+    if (document.body) {
+      document.body.appendChild(sharedAudioEl);
+    }
+  }
+  return sharedAudioEl;
+}
+
+export function getLastTtsMeta() {
+  return { ...lastTtsMeta };
+}
+
+function unlockSharedAudioElement() {
+  if (audioElementUnlocked) return;
+  const el = getTtsAudioElement();
+  if (!el) return;
+  audioElementUnlocked = true;
+  try {
+    el.muted = true;
+    el.src = SILENT_WAV_DATA_URI;
+    const p = el.play();
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.muted = false;
+        } catch (_e) {
+          /* ignore */
+        }
+      }).catch(() => {
+        audioElementUnlocked = false;
+        try {
+          el.muted = false;
+        } catch (_e) {
+          /* ignore */
+        }
+      });
+    } else {
+      el.muted = false;
+    }
+  } catch (_e) {
+    audioElementUnlocked = false;
+  }
+}
 
 function refreshVoicesCache() {
-  if (!isTtsSupported()) return [];
+  if (!isSpeechSynthSupported()) return [];
   try {
     const list = window.speechSynthesis.getVoices() || [];
     if (list.length) voicesCache = list;
@@ -38,7 +150,7 @@ function refreshVoicesCache() {
 }
 
 function ensureVoicesListener() {
-  if (voicesListenerBound || !isTtsSupported()) return;
+  if (voicesListenerBound || !isSpeechSynthSupported()) return;
   voicesListenerBound = true;
   refreshVoicesCache();
   try {
@@ -55,7 +167,7 @@ function ensureVoicesListener() {
 export function waitForVoicesReady(timeoutMs = 280) {
   ensureVoicesListener();
   const existing = refreshVoicesCache();
-  if (existing.length || !isTtsSupported()) {
+  if (existing.length || !isSpeechSynthSupported()) {
     return Promise.resolve(existing);
   }
   return new Promise((resolve) => {
@@ -77,8 +189,6 @@ export function waitForVoicesReady(timeoutMs = 280) {
   });
 }
 
-// ★ 베트남어(단음절 고립어)는 rate < 0.96으로 낮추면 음절마다 끊겨(뚝-뚝-뚝) 들림!
-//   -> vi-VN은 normal >= 1.0, slow >= 0.86 자연 유창 하한을 보장하고 iOS 0.92 추가 감속을 적용하지 않음.
 export function getTtsRate(slow = false, baseRate = null, lang = "ko-KR", { explicitRate = false } = {}) {
   const cfg = APP_CONFIG.tts;
   const isVi = String(lang || "").toLowerCase().startsWith("vi");
@@ -117,7 +227,8 @@ export function getTtsRate(slow = false, baseRate = null, lang = "ko-KR", { expl
 
 export function unlockSpeechSynthesis() {
   ensureVoicesListener();
-  if (speechSynthUnlocked || !isTtsSupported()) return;
+  unlockSharedAudioElement();
+  if (speechSynthUnlocked || !isSpeechSynthSupported()) return;
   speechSynthUnlocked = true;
   try {
     const silent = new SpeechSynthesisUtterance("");
@@ -130,7 +241,8 @@ export function unlockSpeechSynthesis() {
 
 export function primeTtsInGesture() {
   unlockSpeechSynthesis();
-  if (isTtsSupported()) {
+  unlockSharedAudioElement();
+  if (isSpeechSynthSupported()) {
     try {
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
     } catch (_e) {
@@ -143,6 +255,7 @@ export function bindFirstGestureUnlock() {
   ensureVoicesListener();
   const onFirstGesture = () => {
     unlockSpeechSynthesis();
+    unlockSharedAudioElement();
     document.removeEventListener("touchstart", onFirstGesture, true);
     document.removeEventListener("pointerdown", onFirstGesture, true);
   };
@@ -151,20 +264,19 @@ export function bindFirstGestureUnlock() {
 }
 
 // ============================================================================
-// 🧹 100% 이모지 완전 제거(UI + TTS 공통) & TTS 읽기 전용 정제
+// 🧹 100% 이모지 완전 제거(UI + TTS 공통) & TTS 읽기 전용 정제 (Unicode 16.0 전체 커버)
 // ============================================================================
 const EMOJI_AND_SYMBOL_RE = (() => {
   try {
     return new RegExp(
-      "[\\p{Extended_Pictographic}\\p{Emoji_Presentation}\\p{Regional_Indicator}\\uFE0E\\uFE0F\\u200D\\u20E3\\u2600-\\u27BF\\u2B00-\\u2BFF\\u2300-\\u23FF]",
+      "[\\p{Extended_Pictographic}\\p{Emoji_Presentation}\\p{Regional_Indicator}\\u{1F000}-\\u{1FAFF}\\u{E0020}-\\u{E007F}\\uFE0E\\uFE0F\\u200D\\u20E3\\u2190-\\u21FF\\u2300-\\u23FF\\u2600-\\u27BF\\u2B00-\\u2BFF]",
       "gu"
     );
   } catch (_e) {
-    return /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF\uFE0E\uFE0F\u200D\u20E3]/g;
+    return /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2190-\u21FF\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]/g;
   }
 })();
 
-// 화면 표시용 텍스트에서도 모든 이모지·그림문자를 100% 제거 (문장부호·따옴표는 유지)
 export function stripAllEmojis(rawText) {
   let s = String(rawText || "");
   if (!s) return "";
@@ -186,7 +298,6 @@ export function sanitizeTextForTts(rawText) {
   let s = stripAllEmojis(rawText);
   if (!s) return "";
 
-  // TTS가 어색하게 읽거나 멈추는 괄호·기호·장식문자를 자연스러운 공백으로 정리
   s = s
     .replace(/[「」『』【】《》〈〉<>[\](){}""''`“”‘’]/g, " ")
     .replace(/[·•●○◆◇■□▲△▶►★☆※†‡§¶°±×÷=+|\\/_^@#&:;]/g, " ")
@@ -209,9 +320,158 @@ export function sanitizeTextForTts(rawText) {
 }
 
 // ============================================================================
-// 🎙️ 한국어 / 베트남어 최적 보이스 선택
-// ★ 모바일(Android/iOS)에서는 네트워크 스트리밍(-network) 끊김을 막기 위해
-//   localService 온디바이스 보이스(vi-vn-x-*-local / Linh Enhanced / Linh)를 최우선 선택!
+// 🎙️ 1순위: 무료 Microsoft Edge 뉴럴 TTS (Cloudflare Worker /tts)
+// ============================================================================
+function cachePut(key, blob) {
+  const maxEntries = Number(getNeuralCfg().maxCacheEntries) || 48;
+  if (neuralBlobCache.has(key)) neuralBlobCache.delete(key);
+  neuralBlobCache.set(key, blob);
+  while (neuralBlobCache.size > maxEntries) {
+    const oldestKey = neuralBlobCache.keys().next().value;
+    neuralBlobCache.delete(oldestKey);
+  }
+}
+
+async function fetchNeuralMp3Blob(text, { lang = "ko-KR", rate = 1.0, myToken } = {}) {
+  const url = getActiveNeuralTtsUrl();
+  if (!url) return { ok: false, reason: "neural_disabled" };
+  if (Date.now() < neural404CooldownUntil) {
+    return { ok: false, reason: "neural_404_cooldown" };
+  }
+  const clean = sanitizeTextForTts(text);
+  if (!clean) return { ok: false, reason: "empty_text" };
+
+  const voice = resolveNeuralVoiceForLang(lang);
+  const edgeRate = rateToEdgePercent(rate);
+  const cacheKey = `${voice}|${edgeRate}|${clean}`;
+  if (neuralBlobCache.has(cacheKey)) {
+    return { ok: true, blob: neuralBlobCache.get(cacheKey), voice, cached: true };
+  }
+
+  const timeoutMs = Math.max(2500, Number(getNeuralCfg().timeoutMs) || 6500);
+  const ctrl = new AbortController();
+  activeFetchControllers.add(ctrl);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        text: clean,
+        lang,
+        voice,
+        rate: edgeRate,
+        pitch: "+0Hz",
+      }),
+    });
+    clearTimeout(timer);
+    activeFetchControllers.delete(ctrl);
+
+    if (myToken !== speakToken) return { ok: false, reason: "canceled" };
+
+    if (res.status === 404 || res.status === 405) {
+      // 원격 워커에 아직 /tts 미배포 시 60초 쿨다운 -> 이후 턴 즉시 폴백
+      neural404CooldownUntil = Date.now() + 60000;
+      return { ok: false, reason: `http_${res.status}` };
+    }
+    if (!res.ok) {
+      return { ok: false, reason: `http_${res.status}` };
+    }
+    const ctype = String(res.headers.get("Content-Type") || "").toLowerCase();
+    if (!ctype.includes("audio") && !ctype.includes("octet-stream")) {
+      return { ok: false, reason: "non_audio_response" };
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size < 256) {
+      return { ok: false, reason: "empty_audio_blob" };
+    }
+    const usedVoice = res.headers.get("X-TTS-Voice") || voice;
+    cachePut(cacheKey, blob);
+    return { ok: true, blob, voice: usedVoice, cached: false };
+  } catch (err) {
+    clearTimeout(timer);
+    activeFetchControllers.delete(ctrl);
+    const reason = err && err.name === "AbortError" ? "timeout" : "network";
+    return { ok: false, reason };
+  }
+}
+
+function playMp3BlobOnSharedAudio(blob, myToken, onBoundary) {
+  return new Promise((resolve) => {
+    const el = getTtsAudioElement();
+    if (!el || !blob || myToken !== speakToken) {
+      resolve({ ok: false, reason: "no_audio_el" });
+      return;
+    }
+
+    let settled = false;
+    let boundaryTimer = null;
+    const cleanupUrl = () => {
+      if (activeAudioUrl) {
+        try {
+          URL.revokeObjectURL(activeAudioUrl);
+        } catch (_e) {
+          /* ignore */
+        }
+        activeAudioUrl = null;
+      }
+    };
+    const done = (ok, reason = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(safetyTimer);
+      if (boundaryTimer) clearInterval(boundaryTimer);
+      el.onended = null;
+      el.onerror = null;
+      if (pendingDone === done) pendingDone = null;
+      cleanupUrl();
+      resolve({ ok, reason });
+    };
+    pendingDone = (flag) => done(Boolean(flag), "stopped");
+
+    const safetyTimer = setTimeout(() => done(true, "safety_timeout"), 30000);
+
+    try {
+      el.pause();
+      cleanupUrl();
+      activeAudioUrl = URL.createObjectURL(blob);
+      el.muted = false;
+      el.volume = Number(APP_CONFIG.tts.volume ?? 1.0);
+      el.playbackRate = 1.0;
+      el.src = activeAudioUrl;
+
+      el.onended = () => done(true, "ended");
+      el.onerror = () => done(false, "audio_decode_error");
+
+      if (typeof onBoundary === "function") {
+        // AnalyserNode가 없는 일러스트/비오디오 환경에서도 부드러운 자음 펄스 보강
+        boundaryTimer = setInterval(() => {
+          if (myToken === speakToken && !el.paused && !el.ended) {
+            try {
+              onBoundary();
+            } catch (_e) {
+              /* ignore */
+            }
+          }
+        }, 210);
+      }
+
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((playErr) => {
+          done(false, (playErr && playErr.name) || "play_rejected");
+        });
+      }
+    } catch (err) {
+      done(false, (err && err.message) || "audio_exception");
+    }
+  });
+}
+
+// ============================================================================
+// 🎙️ 2순위(자동 폴백): 브라우저 내장 SpeechSynthesis
 // ============================================================================
 function scoreVoice(voice, isVi, preferred) {
   const name = String(voice.name || "").toLowerCase();
@@ -237,13 +497,11 @@ function scoreVoice(voice, isVi, preferred) {
   }
 
   if (IS_MOBILE) {
-    // 모바일에서는 온디바이스 로컬 보이스가 네트워크 버퍼링 뚝뚝 끊김이 0%!
     if (voice.localService) score += 40;
     if (/local/.test(hay)) score += 18;
     if (/enhanced|premium|siri/.test(hay)) score += 22;
     if (/network/.test(hay) && !voice.localService) score -= 30;
   } else {
-    // 데스크탑(Windows/Edge/Mac)에서는 Natural/Neural/Enhanced 우선
     if (/natural|neural|online|enhanced|premium|siri/.test(hay)) score += 24;
     if (voice.localService) score += 4;
   }
@@ -253,7 +511,7 @@ function scoreVoice(voice, isVi, preferred) {
 }
 
 export function pickBestVoice(lang = "ko-KR") {
-  if (!isTtsSupported()) return null;
+  if (!isSpeechSynthSupported()) return null;
   ensureVoicesListener();
   const voices = refreshVoicesCache();
   if (!voices.length) return null;
@@ -299,6 +557,7 @@ export function pickBestKoreanVoice() {
 }
 
 export function hasVoiceForLang(lang = "ko-KR") {
+  if (getActiveNeuralTtsUrl() && Date.now() >= neural404CooldownUntil) return true;
   return Boolean(pickBestVoice(lang));
 }
 
@@ -306,14 +565,18 @@ export function hasKoreanVoice() {
   return hasVoiceForLang("ko-KR");
 }
 
-export function isTtsSupported() {
+export function isSpeechSynthSupported() {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
-export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 320) {
+export function isTtsSupported() {
+  return Boolean(getActiveNeuralTtsUrl()) || isSpeechSynthSupported();
+}
+
+export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 900) {
   const clean = sanitizeTextForTts(text);
   if (!clean) return [];
-  const limit = Math.max(120, Number(maxLen) || 320);
+  const limit = Math.max(240, Number(maxLen) || 900);
   if (clean.length <= limit) return [clean];
 
   const sentences = (clean.match(/[^.!?。]+[.!?。]*/g) || [clean])
@@ -351,6 +614,32 @@ export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 320)
 
 export function stopSpeech() {
   speakToken += 1;
+  activeFetchControllers.forEach((ctrl) => {
+    try {
+      ctrl.abort();
+    } catch (_e) {
+      /* ignore */
+    }
+  });
+  activeFetchControllers.clear();
+
+  if (sharedAudioEl) {
+    try {
+      sharedAudioEl.pause();
+      sharedAudioEl.currentTime = 0;
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+  if (activeAudioUrl) {
+    try {
+      URL.revokeObjectURL(activeAudioUrl);
+    } catch (_e) {
+      /* ignore */
+    }
+    activeAudioUrl = null;
+  }
+
   if (pendingDone) {
     const fn = pendingDone;
     pendingDone = null;
@@ -360,7 +649,7 @@ export function stopSpeech() {
       /* ignore */
     }
   }
-  if (isTtsSupported()) {
+  if (isSpeechSynthSupported()) {
     try {
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
         window.speechSynthesis.cancel();
@@ -375,7 +664,7 @@ export function stopKoreanSpeech() {
   stopSpeech();
 }
 
-function speakSingleChunk(
+function speakSingleBrowserChunk(
   chunk,
   lang,
   slow,
@@ -386,7 +675,7 @@ function speakSingleChunk(
 ) {
   return new Promise((resolve) => {
     const spoken = sanitizeTextForTts(chunk);
-    if (!spoken || !isTtsSupported() || myToken !== speakToken) {
+    if (!spoken || !isSpeechSynthSupported() || myToken !== speakToken) {
       resolve({ ok: !spoken ? true : false, voiceName: null, skipped: !spoken });
       return;
     }
@@ -403,7 +692,7 @@ function speakSingleChunk(
 
     const isVi = String(lang || "").toLowerCase().startsWith("vi");
     const msPerChar = isVi ? 185 : 245;
-    const maxTimeout = Math.max(12000, Number(APP_CONFIG.tts.utterTimeoutMs) || 16000);
+    const maxTimeout = Math.max(12000, Number(APP_CONFIG.tts.utterTimeoutMs) || 25000);
     const smartTimeoutMs = Math.min(
       maxTimeout,
       Math.max(3500, Math.round(spoken.length * msPerChar + 2400))
@@ -470,7 +759,6 @@ function speakSingleChunk(
       }
     };
 
-    // Android에서 ko-KR <-> vi-VN 보이스 전환 직후 첫 음절 짤림 방지용 80ms 안정화
     if (IS_ANDROID && langChanged) {
       setTimeout(doSpeak, 80);
     } else if (IS_IOS || !cancelBefore) {
@@ -481,23 +769,71 @@ function speakSingleChunk(
   });
 }
 
+// ============================================================================
+// 🔊 단일 텍스트 재생 (1순위: Edge Neural MP3 1개 통째 재생 -> 2순위: 브라우저 폴백)
+// ============================================================================
 export async function speakText(
   text,
   { lang = "ko-KR", slow = false, baseRate = null, explicitRate = false, onStart, onBoundary, onEnd } = {}
 ) {
   stopSpeech();
-  const chunks = splitTtsChunks(text);
+  const sanitized = sanitizeTextForTts(text);
+  const chunks = splitTtsChunks(sanitized);
   if (!chunks.length || !isTtsSupported()) {
     if (typeof onEnd === "function") onEnd(false);
-    return { ok: false, fallbackVoice: false, spokenChunks: [] };
+    return { ok: false, engine: "none", fallbackVoice: false, spokenChunks: [] };
   }
 
   unlockSpeechSynthesis();
-  await waitForVoicesReady(250);
   const myToken = speakToken;
-  const fallbackVoice = !hasVoiceForLang(lang);
   if (typeof onStart === "function") onStart();
 
+  const effRate = getTtsRate(slow, baseRate, lang, { explicitRate });
+  let usedNeural = false;
+  let fallbackReason = null;
+
+  // 1순위: Microsoft Edge 무료 뉴럴 TTS (단일 MP3 통째 재생)
+  if (getActiveNeuralTtsUrl() && Date.now() >= neural404CooldownUntil) {
+    const neuralRes = await fetchNeuralMp3Blob(sanitized, { lang, rate: effRate, myToken });
+    if (myToken !== speakToken) {
+      return { ok: false, engine: "canceled", fallbackVoice: false, spokenChunks: [] };
+    }
+    if (neuralRes.ok && neuralRes.blob) {
+      const playRes = await playMp3BlobOnSharedAudio(neuralRes.blob, myToken, onBoundary);
+      if (myToken !== speakToken) {
+        return { ok: false, engine: "canceled", fallbackVoice: false, spokenChunks: [] };
+      }
+      if (playRes.ok) {
+        usedNeural = true;
+        lastTtsMeta = {
+          engine: "edge-neural",
+          voice: neuralRes.voice,
+          segments: [{ lang, text: sanitized, voice: neuralRes.voice, engine: "edge-neural" }],
+          fallbackReason: null,
+        };
+        if (typeof onEnd === "function") onEnd(true);
+        return {
+          ok: true,
+          engine: "edge-neural",
+          voice: neuralRes.voice,
+          fallbackVoice: false,
+          spokenChunks: [sanitized],
+        };
+      }
+      fallbackReason = playRes.reason || "audio_play_failed";
+    } else {
+      fallbackReason = neuralRes.reason || "neural_failed";
+    }
+  }
+
+  // 2순위: 브라우저 SpeechSynthesis 자동 폴백 (무중단)
+  if (!isSpeechSynthSupported()) {
+    if (myToken === speakToken && typeof onEnd === "function") onEnd(false);
+    return { ok: false, engine: "none", fallbackVoice: true, spokenChunks: [] };
+  }
+
+  await waitForVoicesReady(250);
+  const fallbackVoice = !pickBestVoice(lang);
   let ok = true;
   const spokenChunks = [];
   for (let i = 0; i < chunks.length; i += 1) {
@@ -507,7 +843,7 @@ export async function speakText(
     }
     const chunk = chunks[i];
     spokenChunks.push(chunk);
-    const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, {
+    const res = await speakSingleBrowserChunk(chunk, lang, slow, baseRate, myToken, onBoundary, {
       cancelBefore: i === 0,
       langChanged: false,
       explicitRate,
@@ -518,10 +854,17 @@ export async function speakText(
     }
   }
 
+  lastTtsMeta = {
+    engine: usedNeural ? "edge-neural" : "browser-fallback",
+    voice: pickBestVoice(lang)?.name || null,
+    segments: spokenChunks.map((c) => ({ lang, text: c, engine: "browser-fallback" })),
+    fallbackReason,
+  };
+
   if (myToken === speakToken && typeof onEnd === "function") {
     onEnd(ok);
   }
-  return { ok, fallbackVoice, spokenChunks };
+  return { ok, engine: "browser-fallback", fallbackVoice, fallbackReason, spokenChunks };
 }
 
 export async function speakKorean(text, opts = {}) {
@@ -529,7 +872,7 @@ export async function speakKorean(text, opts = {}) {
 }
 
 // ============================================================================
-// 🌐 혼합 언어(베트남어 + 한국어) 자연 병합 분절 TTS
+// 🌐 혼합 언어(베트남어 + 한국어) 자연 병합 분절 + 병렬 프리패치 뉴럴 TTS
 // ============================================================================
 const KO_CHAR_RE = /[가-힣]/;
 const VI_LATIN_RE = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/;
@@ -653,49 +996,117 @@ export async function speakMixedSegments(
 
   if (!plan.length || !isTtsSupported()) {
     if (typeof onEnd === "function") onEnd(false);
-    return { ok: false, fallbackVoice: false, spokenSegments: [] };
+    return { ok: false, engine: "none", fallbackVoice: false, spokenSegments: [] };
   }
 
   unlockSpeechSynthesis();
-  await waitForVoicesReady(250);
   const myToken = speakToken;
-  let fallbackVoice = false;
-  const spokenSegments = [];
   if (typeof onStart === "function") onStart();
 
+  const tryNeural = Boolean(getActiveNeuralTtsUrl() && Date.now() >= neural404CooldownUntil);
+  // ★ 슬라이딩 윈도우 프리패치(최대 동시 2개): 현재 구간 재생 중 바로 다음 구간을 미리 받아 0ms 틈 없이 이어 재생!
+  //   (6개 이상 동시 WebSocket 폭주로 Microsoft Edge가 지연/스로틀링하는 현상 원천 방지)
+  const prefetchSlots = new Array(plan.length).fill(null);
+  const ensurePrefetch = (idx) => {
+    if (!tryNeural || idx < 0 || idx >= plan.length || prefetchSlots[idx]) return;
+    const seg = plan[idx];
+    const effRate = getTtsRate(seg.slow, seg.rate, seg.lang, { explicitRate });
+    prefetchSlots[idx] = fetchNeuralMp3Blob(seg.text, { lang: seg.lang, rate: effRate, myToken });
+  };
+  ensurePrefetch(0);
+  ensurePrefetch(1);
+
+  let fallbackVoice = false;
+  let neuralCount = 0;
+  let browserCount = 0;
+  let lastFallbackReason = null;
+  let browserUtterIndex = 0;
+  let prevBrowserLang = null;
+  let voicesWarmed = false;
+  const spokenSegments = [];
   let ok = true;
-  let utteranceIndex = 0;
-  let prevLang = null;
+
   for (let i = 0; i < plan.length; i += 1) {
     if (myToken !== speakToken) {
       ok = false;
       break;
     }
+    ensurePrefetch(i);
+    ensurePrefetch(i + 1);
     const seg = plan[i];
-    if (!hasVoiceForLang(seg.lang)) fallbackVoice = true;
-
     if (typeof onSegmentStart === "function") {
       onSegmentStart(seg, i);
     }
+
+    const neuralRes = tryNeural
+      ? await prefetchSlots[i]
+      : { ok: false, reason: "neural_skipped" };
+    if (myToken !== speakToken) {
+      ok = false;
+      break;
+    }
+
+    if (neuralRes.ok && neuralRes.blob) {
+      lastTtsMeta = {
+        engine: "edge-neural",
+        voice: neuralRes.voice,
+        segments: spokenSegments.concat([
+          { lang: seg.lang, role: seg.role, text: seg.text, voiceName: neuralRes.voice, engine: "edge-neural" },
+        ]),
+        fallbackReason: null,
+      };
+      const playRes = await playMp3BlobOnSharedAudio(neuralRes.blob, myToken, onBoundary);
+      if (myToken !== speakToken) {
+        ok = false;
+        break;
+      }
+      if (playRes.ok) {
+        neuralCount += 1;
+        spokenSegments.push({
+          lang: seg.lang,
+          role: seg.role,
+          text: seg.text,
+          voiceName: neuralRes.voice,
+          engine: "edge-neural",
+        });
+        continue;
+      }
+      lastFallbackReason = playRes.reason || "audio_play_failed";
+    } else if (neuralRes.reason && neuralRes.reason !== "neural_skipped") {
+      lastFallbackReason = neuralRes.reason;
+    }
+
+    // ★ 자동 폴백: 이 구간만 브라우저 SpeechSynthesis로 매끄럽게 이어 재생!
+    if (!isSpeechSynthSupported()) {
+      ok = false;
+      break;
+    }
+    if (!voicesWarmed) {
+      voicesWarmed = true;
+      await waitForVoicesReady(250);
+    }
+    if (!pickBestVoice(seg.lang)) fallbackVoice = true;
 
     for (const chunk of seg.chunks) {
       if (myToken !== speakToken) {
         ok = false;
         break;
       }
-      const langChanged = Boolean(prevLang && prevLang !== seg.lang);
-      const res = await speakSingleChunk(chunk, seg.lang, seg.slow, seg.rate, myToken, onBoundary, {
-        cancelBefore: utteranceIndex === 0,
+      const langChanged = Boolean(prevBrowserLang && prevBrowserLang !== seg.lang);
+      const res = await speakSingleBrowserChunk(chunk, seg.lang, seg.slow, seg.rate, myToken, onBoundary, {
+        cancelBefore: browserUtterIndex === 0,
         langChanged,
         explicitRate,
       });
-      prevLang = seg.lang;
-      utteranceIndex += 1;
+      prevBrowserLang = seg.lang;
+      browserUtterIndex += 1;
+      browserCount += 1;
       spokenSegments.push({
         lang: seg.lang,
         role: seg.role,
         text: chunk,
         voiceName: res.voiceName || null,
+        engine: "browser-fallback",
       });
       if (!res.ok) {
         ok = false;
@@ -705,8 +1116,22 @@ export async function speakMixedSegments(
     if (!ok) break;
   }
 
+  const finalEngine =
+    neuralCount > 0 && browserCount === 0
+      ? "edge-neural"
+      : neuralCount > 0 && browserCount > 0
+        ? "mixed"
+        : "browser-fallback";
+
+  lastTtsMeta = {
+    engine: finalEngine,
+    voice: spokenSegments[0]?.voiceName || null,
+    segments: spokenSegments,
+    fallbackReason: lastFallbackReason,
+  };
+
   if (myToken === speakToken && typeof onEnd === "function") {
     onEnd(ok);
   }
-  return { ok, fallbackVoice, spokenSegments };
+  return { ok, engine: finalEngine, fallbackVoice, fallbackReason: lastFallbackReason, spokenSegments };
 }

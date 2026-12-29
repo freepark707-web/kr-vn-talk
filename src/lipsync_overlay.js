@@ -60,6 +60,8 @@ export function createLipsyncDriver(userConfig = {}) {
   let audioCtx = null;
   let analyser = null;
   let audioData = null;
+  let attachedAudioEl = null;
+  let lastLiveRms = 0;
 
   let time = 0;
   let openness = 0;
@@ -109,6 +111,12 @@ export function createLipsyncDriver(userConfig = {}) {
 
   function attachAudioElement(audioEl) {
     if (!audioEl || typeof window === "undefined") return false;
+    if (attachedAudioEl === audioEl && analyser) {
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+      return true;
+    }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
     try {
@@ -117,9 +125,11 @@ export function createLipsyncDriver(userConfig = {}) {
       const src = audioCtx.createMediaElementSource(audioEl);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
       src.connect(analyser);
       analyser.connect(audioCtx.destination);
       audioData = new Uint8Array(analyser.frequencyBinCount);
+      attachedAudioEl = audioEl;
       return true;
     } catch (_e) {
       return false;
@@ -136,7 +146,8 @@ export function createLipsyncDriver(userConfig = {}) {
         sumSq += v * v;
       }
       const rms = Math.sqrt(sumSq / audioData.length);
-      return Math.min(1, rms * 5.2);
+      lastLiveRms = Math.min(1, rms * 5.6);
+      return lastLiveRms;
     } catch (_e) {
       return null;
     }
@@ -200,9 +211,10 @@ export function createLipsyncDriver(userConfig = {}) {
     let targetOpen = 0;
     if (cfg.enabled !== false && speaking) {
       const liveRms = sampleAudioRms();
-      if (liveRms !== null && liveRms > 0.02) {
-        // 1순위: 실제 WebAudio 진폭 분석값 사용
-        targetOpen = Math.min(1, liveRms + boundaryPulse * 0.3);
+      const audioPlaying = Boolean(attachedAudioEl && !attachedAudioEl.paused && !attachedAudioEl.ended);
+      if (liveRms !== null && (liveRms > 0.015 || audioPlaying)) {
+        // 1순위: 실제 Edge-TTS 오디오 WebAudio AnalyserNode 진폭으로 비세임 구동!
+        targetOpen = liveRms > 0.015 ? Math.min(1, liveRms + boundaryPulse * 0.25) : 0.04;
       } else {
         // 폴백: 자연스러운 말하기 리듬 (음절 파형 + 미세 쉼 + onboundary 펄스 보강)
         const syl1 = Math.max(0, Math.sin(time * Math.PI * 2 * (cfg.syllableHz * 0.5)));
@@ -304,6 +316,7 @@ export function createLipsyncDriver(userConfig = {}) {
       syllableHz: cfg.syllableHz,
       visemeStrength: cfg.visemeStrength,
       hasAudioAnalyser: Boolean(analyser),
+      lastAudioRms: Number(lastLiveRms.toFixed(3)),
       visemes: {
         viseme_sil: Number(lastFrame.visemes.viseme_sil.toFixed(2)),
         viseme_aa: Number(lastFrame.visemes.viseme_aa.toFixed(2)),
