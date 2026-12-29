@@ -55,11 +55,39 @@ export function isIosStandalonePwa() {
   );
 }
 
-// iOS의 Chrome(CriOS)/Firefox(FxiOS)/Edge(EdgiOS) 등 WKWebView 기반 브라우저는
-// 애플 정책상 Web Speech API가 차단되거나 무응답이므로 즉시 키보드 받아쓰기로 안내
+// iOS의 Chrome(CriOS)/Firefox(FxiOS)/Edge(EdgiOS)/인앱(Zalo/Kakao) 등 WKWebView 기반 브라우저 판별
 export function isIosNonSafari() {
   if (!IS_IOS || typeof navigator === "undefined") return false;
-  return /CriOS|FxiOS|EdgiOS|OPiOS|KAKAOTALK|Zalo/i.test(navigator.userAgent || "");
+  return /CriOS|FxiOS|EdgiOS|OPiOS|KAKAOTALK|Zalo|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent || "");
+}
+
+export function isIosSafari() {
+  if (!IS_IOS || typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Safari/i.test(ua) && !isIosNonSafari();
+}
+
+export function detectBrowserEnv() {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  if (IS_IOS) {
+    if (/Zalo/i.test(ua)) return { id: "ios-zalo", label: "Zalo WKWebView", isIos: true, isIosSafari: false };
+    if (/KAKAOTALK/i.test(ua)) return { id: "ios-kakao", label: "KakaoTalk iOS", isIos: true, isIosSafari: false };
+    if (/CriOS/i.test(ua)) return { id: "ios-chrome", label: "Chrome iOS", isIos: true, isIosSafari: false };
+    if (/FxiOS/i.test(ua)) return { id: "ios-firefox", label: "Firefox iOS", isIos: true, isIosSafari: false };
+    if (/EdgiOS/i.test(ua)) return { id: "ios-edge", label: "Edge iOS", isIos: true, isIosSafari: false };
+    if (isIosStandalonePwa()) return { id: "ios-pwa", label: "Safari iOS PWA", isIos: true, isIosSafari: true };
+    if (/Safari/i.test(ua)) return { id: "ios-safari", label: "Safari iOS", isIos: true, isIosSafari: true };
+    return { id: "ios-webview", label: "iOS WebView", isIos: true, isIosSafari: false };
+  }
+  if (/Android/i.test(ua)) {
+    if (/Zalo/i.test(ua)) return { id: "android-zalo", label: "Zalo Android", isIos: false, isIosSafari: false };
+    if (/SamsungBrowser/i.test(ua)) return { id: "android-samsung", label: "Samsung Android", isIos: false, isIosSafari: false };
+    return { id: "android-chrome", label: "Chrome Android", isIos: false, isIosSafari: false };
+  }
+  if (/Edg\//i.test(ua)) return { id: "desktop-edge", label: "Desktop Edge", isIos: false, isIosSafari: false };
+  if (/Chrome\//i.test(ua)) return { id: "desktop-chrome", label: "Desktop Chrome", isIos: false, isIosSafari: false };
+  if (/Safari\//i.test(ua)) return { id: "desktop-safari", label: "Desktop Safari", isIos: false, isIosSafari: false };
+  return { id: "other", label: "Web Browser", isIos: false, isIosSafari: false };
 }
 
 // iOS Safari에서 OS 마이크 권한 팝업 유도 및 AVAudioSession(.playback -> .playAndRecord) 깨우기
@@ -70,14 +98,16 @@ export async function requestMicPermissionOnly() {
     !navigator.mediaDevices ||
     typeof navigator.mediaDevices.getUserMedia !== "function"
   ) {
-    return { ok: false, reason: "no-media-devices" };
+    return { ok: false, reason: "no-media-devices", rawName: "NoMediaDevices" };
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach((tr) => tr.stop());
-    return { ok: true, reason: "granted" };
+    return { ok: true, reason: "granted", rawName: "" };
   } catch (err) {
-    return { ok: false, reason: (err && err.name) || "denied" };
+    const rawName = String((err && err.name) || "UnknownError");
+    const rawMsg = String((err && err.message) || "");
+    return { ok: false, reason: rawName, rawName, rawMessage: rawMsg };
   }
 }
 
@@ -174,10 +204,17 @@ function createWhisperRecognizer({
   onResult,
   onError,
   onEnd,
+  onAutoListenFallback,
+  onDiagChange,
 }) {
+  const browserEnv = detectBrowserEnv();
   let persistentStream = null;
+  let persistentAudioCtx = null;
+  let keepAliveSource = null;
+  let keepAliveGain = null;
+  let vadSrcNode = null;
+  let vadAnalyser = null;
   let mediaRec = null;
-  let audioCtx = null;
   let vadTimer = null;
   let active = false;
   let transcribing = false;
@@ -185,10 +222,107 @@ function createWhisperRecognizer({
   let abortedByUser = false;
   let sessionToken = 0;
 
-  function hasLiveStream() {
-    if (!persistentStream) return false;
+  // 진단 카운터 & 마지막 에러 (iOS Safari 재테스트 시 정확한 에러명/상태 표시)
+  let getUserMediaCalls = 0;
+  let streamReuseCount = 0;
+  let lastErrorName = "";
+  let lastErrorStage = "";
+  let lastErrorMessage = "";
+
+  function getTrackState() {
+    if (!persistentStream) return { live: false, muted: false, state: "none" };
     const tracks = persistentStream.getAudioTracks ? persistentStream.getAudioTracks() : [];
-    return tracks.some((t) => t.readyState === "live");
+    const tr = tracks[0];
+    if (!tr) return { live: false, muted: false, state: "no-track" };
+    return {
+      live: tr.readyState === "live",
+      muted: Boolean(tr.muted),
+      state: tr.readyState || "unknown",
+    };
+  }
+
+  function hasLiveStream() {
+    const ts = getTrackState();
+    return ts.live;
+  }
+
+  function getDiagState() {
+    const ts = getTrackState();
+    return {
+      browser: browserEnv.label,
+      browserId: browserEnv.id,
+      isIosSafari: browserEnv.isIosSafari,
+      engine: "whisper",
+      streamState: ts.live ? (ts.muted ? "muted" : "live") : ts.state,
+      audioCtxState: persistentAudioCtx ? String(persistentAudioCtx.state || "unknown") : "none",
+      getUserMediaCalls,
+      reuseCount: streamReuseCount,
+      lastErrorName,
+      lastErrorStage,
+      lastErrorMessage,
+    };
+  }
+
+  function emitDiag() {
+    if (typeof onDiagChange === "function") {
+      try {
+        onDiagChange(getDiagState());
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+  }
+
+  function recordDiagError(rawName, stage, rawMessage = "") {
+    lastErrorName = String(rawName || "UnknownError");
+    lastErrorStage = String(stage || "");
+    lastErrorMessage = String(rawMessage || "");
+    emitDiag();
+  }
+
+  function clearDiagError() {
+    if (lastErrorName || lastErrorStage) {
+      lastErrorName = "";
+      lastErrorStage = "";
+      lastErrorMessage = "";
+      emitDiag();
+    }
+  }
+
+  // ★ 2순위 핵심: AVAudioSession을 playAndRecord로 warm 유지 (무음 1-샘플 루프 + 영구 AudioContext)
+  // 반드시 사용자 탭 제스처 안에서 동기 호출하여 suspended 방지!
+  function warmAudioSession() {
+    if (typeof window === "undefined") return false;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      if (!persistentAudioCtx || persistentAudioCtx.state === "closed") {
+        persistentAudioCtx = new AC();
+        keepAliveSource = null;
+        keepAliveGain = null;
+      }
+      if (persistentAudioCtx.state === "suspended" && typeof persistentAudioCtx.resume === "function") {
+        persistentAudioCtx.resume().catch(() => {});
+      }
+      // 무음 1-샘플 버퍼 루프(gain=0) -> iOS Safari에서 TTS(speechSynthesis) 후에도 오디오 세션 warm 유지!
+      if (!keepAliveSource) {
+        const silentBuf = persistentAudioCtx.createBuffer(1, 1, persistentAudioCtx.sampleRate || 22050);
+        const src = persistentAudioCtx.createBufferSource();
+        src.buffer = silentBuf;
+        src.loop = true;
+        const gain = persistentAudioCtx.createGain();
+        gain.gain.value = 0;
+        src.connect(gain);
+        gain.connect(persistentAudioCtx.destination);
+        src.start(0);
+        keepAliveSource = src;
+        keepAliveGain = gain;
+      }
+      emitDiag();
+      return true;
+    } catch (_e) {
+      return false;
+    }
   }
 
   function setTracksEnabled(enabled) {
@@ -208,19 +342,34 @@ function createWhisperRecognizer({
       clearTimeout(vadTimer);
       vadTimer = null;
     }
-    if (audioCtx) {
+    // ★ persistentAudioCtx는 절대 close()하지 않고(세션 내내 warm 유지!), VAD 노드만 분리!
+    if (vadSrcNode) {
       try {
-        audioCtx.close();
+        vadSrcNode.disconnect();
       } catch (_e) {
         /* ignore */
       }
-      audioCtx = null;
+      vadSrcNode = null;
+    }
+    if (vadAnalyser) {
+      try {
+        vadAnalyser.disconnect();
+      } catch (_e) {
+        /* ignore */
+      }
+      vadAnalyser = null;
     }
   }
 
   function pauseSession() {
-    // TTS 재생 중 스트림을 끊지 않고 트랙만 일시 음소거 -> TTS 끝난 뒤 버튼 안 눌러도 자동 듣기 재개!
-    setTracksEnabled(false);
+    // ★ iOS Safari에서는 TTS 재생 중 track.enabled=false로 끄면 OS가 오디오 입력 경로를 회수할 수 있음!
+    //   MediaRecorder는 이미 정지(녹음 0바이트) 상태이므로, iOS Safari에선 트랙을 살려두고 warm 유지.
+    if (!browserEnv.isIosSafari) {
+      setTracksEnabled(false);
+    }
+    if (persistentAudioCtx && persistentAudioCtx.state === "suspended") {
+      persistentAudioCtx.resume().catch(() => {});
+    }
   }
 
   function releaseSession() {
@@ -233,12 +382,43 @@ function createWhisperRecognizer({
       }
       persistentStream = null;
     }
+    if (keepAliveSource) {
+      try {
+        keepAliveSource.stop();
+        keepAliveSource.disconnect();
+      } catch (_e) {
+        /* ignore */
+      }
+      keepAliveSource = null;
+    }
+    if (keepAliveGain) {
+      try {
+        keepAliveGain.disconnect();
+      } catch (_e) {
+        /* ignore */
+      }
+      keepAliveGain = null;
+    }
+    if (persistentAudioCtx) {
+      try {
+        if (persistentAudioCtx.state !== "closed") persistentAudioCtx.close();
+      } catch (_e) {
+        /* ignore */
+      }
+      persistentAudioCtx = null;
+    }
+    emitDiag();
   }
 
-  async function ensureStream() {
-    if (hasLiveStream()) {
-      setTracksEnabled(true);
-      return persistentStream;
+  async function acquireNewStream() {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function"
+    ) {
+      const e = new Error("navigator.mediaDevices.getUserMedia unavailable");
+      e.name = "NoMediaDevices";
+      throw e;
     }
     if (persistentStream) {
       try {
@@ -248,20 +428,83 @@ function createWhisperRecognizer({
       }
       persistentStream = null;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    getUserMediaCalls += 1;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      const nm = String((err && err.name) || "");
+      if (nm === "OverconstrainedError" || nm === "ConstraintNotSatisfiedError" || nm === "TypeError") {
+        // iOS Safari 일부 버전 제약 충돌 시 가장 단순한 { audio: true }로 즉시 재시도
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } else {
+        throw err;
+      }
+    }
     persistentStream = stream;
+    const tr = stream.getAudioTracks && stream.getAudioTracks()[0];
+    if (tr) {
+      tr.onended = () => {
+        if (persistentStream === stream) {
+          recordDiagError("TrackEnded", "stream-interrupted", "OS ended microphone track");
+        }
+      };
+      tr.onmute = () => {
+        if (persistentStream === stream) emitDiag();
+      };
+      tr.onunmute = () => {
+        if (persistentStream === stream) emitDiag();
+      };
+    }
+    clearDiagError();
+    emitDiag();
     return stream;
   }
 
+  async function ensureStream({ allowNewAcquire = true } = {}) {
+    if (hasLiveStream()) {
+      setTracksEnabled(true);
+      streamReuseCount += 1;
+      emitDiag();
+      return persistentStream;
+    }
+    if (!allowNewAcquire) {
+      const e = new Error("Persistent microphone stream not active during auto-listen");
+      e.name = "StreamNotReady";
+      throw e;
+    }
+    return await acquireNewStream();
+  }
+
   async function primeSession() {
+    // 반드시 사용자 탭 제스처 안에서 호출!
+    warmAudioSession();
     try {
-      await ensureStream();
-      setTracksEnabled(false);
-      return { ok: true, reason: "granted" };
+      await ensureStream({ allowNewAcquire: true });
+      // iOS Safari에서는 첫 획득 후 트랙을 끄지 않고 살려두어야 TTS 후 MediaRecorder 재부착 성공률이 높음
+      if (!browserEnv.isIosSafari) {
+        setTracksEnabled(false);
+      }
+      clearDiagError();
+      return { ok: true, reason: "granted", rawName: "" };
     } catch (err) {
-      return { ok: false, reason: (err && err.name) || "denied" };
+      const rawName = String((err && err.name) || "UnknownError");
+      const rawMessage = String((err && err.message) || "");
+      recordDiagError(rawName, "primeSession:getUserMedia", rawMessage);
+      return { ok: false, reason: rawName, rawName, rawMessage };
+    }
+  }
+
+  function triggerAutoFallback(rawName, stage, rawMessage = "") {
+    recordDiagError(rawName, stage, rawMessage);
+    cleanupVad();
+    active = false;
+    mediaRec = null;
+    if (typeof onEnd === "function") onEnd();
+    if (typeof onAutoListenFallback === "function") {
+      onAutoListenFallback({ rawName, stage, rawMessage, diag: getDiagState() });
     }
   }
 
@@ -269,8 +512,18 @@ function createWhisperRecognizer({
     if (active || transcribing) return;
 
     const fromAuto = Boolean(opts && opts.fromAutoListen);
-    // 자동 듣기 재개 시 기존 라이브 스트림이 이미 끊겨 있다면(iOS 백그라운드 전환 등) 조용히 대기
+    const fromGesture = Boolean(opts && opts.fromUserGesture) || !fromAuto;
+
+    if (fromGesture) {
+      warmAudioSession();
+    } else if (persistentAudioCtx && persistentAudioCtx.state === "suspended") {
+      persistentAudioCtx.resume().catch(() => {});
+    }
+
+    // ★ 핵심 1번: 자동듣기 콜백에서는 절대 새 getUserMedia를 호출하지 않음!
+    //   유지 중인 라이브 스트림이 이미 끊겨 있다면 즉시 iOS Safari 푸시투톡(눌러서 말하기) 폴백으로 전환!
     if (fromAuto && !hasLiveStream()) {
+      triggerAutoFallback("StreamEnded", "autoListen:noLiveStream", "Microphone stream was interrupted after TTS");
       return;
     }
 
@@ -289,10 +542,10 @@ function createWhisperRecognizer({
 
     if (typeof onConnecting === "function") onConnecting();
 
-    ensureStream()
+    ensureStream({ allowNewAcquire: !fromAuto })
       .then((stream) => {
         if (myToken !== sessionToken || abortedByUser) {
-          setTracksEnabled(false);
+          if (!browserEnv.isIosSafari) setTracksEnabled(false);
           return;
         }
         setTracksEnabled(true);
@@ -313,25 +566,39 @@ function createWhisperRecognizer({
         let lastLoudAt = Date.now();
         const startedAt = Date.now();
         let peakRms = 0;
+        let vadMeasuring = false;
 
         mr.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
 
-        // Auto-Silence VAD (kr-vn-tutor 검증 파라미터: 말 끝난 뒤 2.2초 침묵 시 자동 종료·인식!)
+        mr.onerror = (ev) => {
+          const rawErr = (ev && ev.error) || null;
+          const rawName = String((rawErr && rawErr.name) || "MediaRecorderError");
+          const rawMsg = String((rawErr && rawErr.message) || "");
+          if (fromAuto && browserEnv.isIosSafari) {
+            triggerAutoFallback(rawName, "autoListen:mediaRecorderOnError", rawMsg);
+            return;
+          }
+          recordDiagError(rawName, "mediaRecorder:onerror", rawMsg);
+        };
+
+        // Auto-Silence VAD (기존 영구 persistentAudioCtx 재사용 -> 콜백에서도 suspended 최소화!)
         try {
           const AC = window.AudioContext || window.webkitAudioContext;
           if (AC) {
-            const ctx = new AC();
+            if (!persistentAudioCtx || persistentAudioCtx.state === "closed") {
+              persistentAudioCtx = new AC();
+            }
+            const ctx = persistentAudioCtx;
             if (ctx.state === "suspended" && typeof ctx.resume === "function") {
               ctx.resume().catch(() => {});
             }
-            audioCtx = ctx;
-            const srcNode = ctx.createMediaStreamSource(stream);
-            const analyser = ctx.createAnalyser();
-            analyser.fftSize = 1024;
-            srcNode.connect(analyser);
-            const buf = new Uint8Array(analyser.frequencyBinCount);
+            vadSrcNode = ctx.createMediaStreamSource(stream);
+            vadAnalyser = ctx.createAnalyser();
+            vadAnalyser.fftSize = 1024;
+            vadSrcNode.connect(vadAnalyser);
+            const buf = new Uint8Array(vadAnalyser.frequencyBinCount);
             const noiseSamples = [];
             let noiseFloor = 0.01;
 
@@ -341,47 +608,56 @@ function createWhisperRecognizer({
 
             vadTimer = setInterval(() => {
               if (myToken !== sessionToken || !mediaRec || mediaRec.state !== "recording") return;
-              analyser.getByteTimeDomainData(buf);
-              let sumSq = 0;
-              for (let i = 0; i < buf.length; i += 1) {
-                const v = (buf[i] - 128) / 128;
-                sumSq += v * v;
-              }
-              const rms = Math.sqrt(sumSq / buf.length);
-              if (rms > peakRms) peakRms = rms;
-              if (typeof onAudioLevel === "function") {
-                onAudioLevel(Math.min(1, rms * 6.5));
-              }
-              const now = Date.now();
-              const elapsed = now - startedAt;
-
-              if (elapsed < 300) {
-                noiseSamples.push(rms);
-                if (noiseSamples.length) {
-                  noiseFloor = Math.min(
-                    0.022,
-                    (noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length) * 1.25
-                  );
+              if (ctx.state === "running" && vadAnalyser) {
+                vadMeasuring = true;
+                vadAnalyser.getByteTimeDomainData(buf);
+                let sumSq = 0;
+                for (let i = 0; i < buf.length; i += 1) {
+                  const v = (buf[i] - 128) / 128;
+                  sumSq += v * v;
                 }
-                return;
-              }
-
-              const thresh = Math.max(0.013, noiseFloor * 1.65);
-              if (rms > thresh) {
-                speechDetected = true;
-                lastLoudAt = now;
-                if (!notifiedSpeech) {
-                  notifiedSpeech = true;
-                  if (typeof onSpeechDetected === "function") onSpeechDetected();
+                const rms = Math.sqrt(sumSq / buf.length);
+                if (rms > peakRms) peakRms = rms;
+                if (typeof onAudioLevel === "function") {
+                  onAudioLevel(Math.min(1, rms * 6.5));
                 }
-              }
+                const now = Date.now();
+                const elapsed = now - startedAt;
 
-              if (
-                (speechDetected && now - lastLoudAt >= silenceMs && elapsed >= 1400) ||
-                (!speechDetected && elapsed >= initWaitMs) ||
-                elapsed >= maxMs
-              ) {
-                stop();
+                if (elapsed < 300) {
+                  noiseSamples.push(rms);
+                  if (noiseSamples.length) {
+                    noiseFloor = Math.min(
+                      0.022,
+                      (noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length) * 1.25
+                    );
+                  }
+                  return;
+                }
+
+                const thresh = Math.max(0.013, noiseFloor * 1.65);
+                if (rms > thresh) {
+                  speechDetected = true;
+                  lastLoudAt = now;
+                  if (!notifiedSpeech) {
+                    notifiedSpeech = true;
+                    if (typeof onSpeechDetected === "function") onSpeechDetected();
+                  }
+                }
+
+                if (
+                  (speechDetected && now - lastLoudAt >= silenceMs && elapsed >= 1400) ||
+                  (!speechDetected && elapsed >= initWaitMs) ||
+                  elapsed >= maxMs
+                ) {
+                  stop();
+                }
+              } else {
+                // AudioContext가 suspended여도 녹음 자체는 살려두고 타임아웃 시 정상 종료
+                const elapsed = Date.now() - startedAt;
+                if (elapsed >= (APP_CONFIG.stt.listenTimeoutMs || 12000)) {
+                  stop();
+                }
               }
             }, 80);
           }
@@ -396,8 +672,10 @@ function createWhisperRecognizer({
           mediaRec = null;
           active = false;
           manualStopRequested = false;
-          // 스트림은 끊지 않고 일시 음소거만 유지 (다음 턴 자동 재개용!)
-          setTracksEnabled(false);
+          // ★ 스트림은 절대 끊지 않음! (iOS Safari는 트랙도 유지하여 다음 턴 재사용)
+          if (!browserEnv.isIosSafari) {
+            setTracksEnabled(false);
+          }
 
           if (wasAborted) {
             if (typeof onEnd === "function") onEnd();
@@ -405,11 +683,18 @@ function createWhisperRecognizer({
           }
 
           const blob = new Blob(chunks, { type: mr.mimeType || chosen.mime || "audio/mp4" });
-          if (blob.size < 900 || (!speechDetected && !wasManual && peakRms < 0.01)) {
+          // VAD가 AudioContext running 상태에서 정상 측정했을 때만 무음 컷 적용 (suspended면 blob 그대로 전송!)
+          const tooSmall = blob.size < 900;
+          const confirmedSilence = vadMeasuring && !speechDetected && !wasManual && peakRms < 0.01;
+          if (tooSmall || confirmedSilence) {
             if (typeof onEnd === "function") onEnd();
-            // 자동 듣기 대기 중 아무 말도 없었으면 에러 팝업 대신 조용히 대기 상태로 복귀
+            // iOS Safari 자동듣기에서 0바이트 오디오가 나오면 AVAudioSession 전환 실패로 간주해 눌러서 말하기 안내!
+            if (fromAuto && browserEnv.isIosSafari && blob.size < 100) {
+              triggerAutoFallback("EmptyAudioAfterTTS", "autoListen:emptyBlob", "Recorded 0 bytes after TTS");
+              return;
+            }
             if (!fromAuto && typeof onError === "function") {
-              onError("no-speech");
+              onError("no-speech", { rawName: tooSmall ? "EmptyAudioBlob" : "NoSpeech", stage: "vad", fromAutoListen: fromAuto });
             }
             return;
           }
@@ -420,7 +705,7 @@ function createWhisperRecognizer({
           }
           try {
             const rawHeard = await transcribeViaWhisperWorker(blob, chosen.ext, langShort);
-            const heard = sanitizeWhisperTranscript(rawHeard, langShort, speechDetected || wasManual);
+            const heard = sanitizeWhisperTranscript(rawHeard, langShort, speechDetected || wasManual || !vadMeasuring);
             transcribing = false;
             if (myToken !== sessionToken || abortedByUser) {
               if (typeof onEnd === "function") onEnd();
@@ -428,33 +713,56 @@ function createWhisperRecognizer({
             }
             if (typeof onEnd === "function") onEnd();
             if (heard && heard.length >= (APP_CONFIG.stt.minUtteranceChars || 1)) {
+              clearDiagError();
               if (typeof onResult === "function") onResult(heard);
             } else if (!fromAuto && typeof onError === "function") {
-              onError("no-speech");
+              onError("no-speech", { rawName: "EmptyTranscript", stage: "whisper", fromAutoListen: fromAuto });
             }
-          } catch (_err) {
+          } catch (err) {
             transcribing = false;
+            const rawName = String((err && err.name) || "NetworkError");
+            const rawMsg = String((err && err.message) || "");
+            recordDiagError(rawName, "whisper:fetch", rawMsg);
             if (typeof onEnd === "function") onEnd();
-            if (typeof onError === "function") onError("network");
+            if (typeof onError === "function") {
+              onError("network", { rawName, rawMessage: rawMsg, stage: "whisper", fromAutoListen: fromAuto });
+            }
           }
         };
 
-        mr.start(250);
+        try {
+          mr.start(250);
+        } catch (_tsErr) {
+          // 일부 iOS Safari 빌드에서 timeslice start(250) 오류 시 인자 없이 start() 재시도
+          mr.start();
+        }
+        clearDiagError();
         if (typeof onStart === "function") onStart();
       })
       .catch((err) => {
         if (myToken !== sessionToken) return;
+        const rawName = String((err && err.name) || "UnknownError");
+        const rawMsg = String((err && err.message) || "");
+        const stage = fromAuto ? "autoListen:start" : "userTap:getUserMedia";
+
+        // ★ 핵심 3번: iOS Safari에서 자동듣기 녹음이 거부/실패하면 즉시 '눌러서 말하기' 모드로 전환!
+        if (fromAuto && browserEnv.isIosSafari) {
+          triggerAutoFallback(rawName, stage, rawMsg);
+          return;
+        }
+
+        recordDiagError(rawName, stage, rawMsg);
         cleanupVad();
         active = false;
         mediaRec = null;
         if (typeof onEnd === "function") onEnd();
-        const name = String((err && err.name) || "");
-        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-          if (typeof onError === "function") onError("not-allowed");
-        } else if (name === "NotFoundError" || name === "NotReadableError") {
-          if (typeof onError === "function") onError("audio-capture");
+        const detail = { rawName, rawMessage: rawMsg, stage, fromAutoListen: fromAuto };
+        if (rawName === "NotAllowedError" || rawName === "PermissionDeniedError" || rawName === "SecurityError") {
+          if (typeof onError === "function") onError("not-allowed", detail);
+        } else if (rawName === "NotFoundError" || rawName === "NotReadableError" || rawName === "DevicesNotFoundError") {
+          if (typeof onError === "function") onError("audio-capture", detail);
         } else {
-          if (typeof onError === "function") onError("start-failed");
+          if (typeof onError === "function") onError("start-failed", detail);
         }
       });
   }
@@ -469,12 +777,12 @@ function createWhisperRecognizer({
       } catch (_e) {
         active = false;
         mediaRec = null;
-        setTracksEnabled(false);
+        if (!browserEnv.isIosSafari) setTracksEnabled(false);
         if (typeof onEnd === "function") onEnd();
       }
     } else {
       active = false;
-      setTracksEnabled(false);
+      if (!browserEnv.isIosSafari) setTracksEnabled(false);
       if (typeof onEnd === "function") onEnd();
     }
   }
@@ -496,7 +804,12 @@ function createWhisperRecognizer({
         /* ignore */
       }
     }
-    setTracksEnabled(false);
+    if (!browserEnv.isIosSafari) setTracksEnabled(false);
+  }
+
+  // 탭 이탈 시 하드웨어 마이크/AudioContext 정리 (iPhone 주황 점 끄기)
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", releaseSession);
   }
 
   return {
@@ -504,6 +817,8 @@ function createWhisperRecognizer({
     engine: "whisper",
     isActive: () => active || transcribing,
     hasLiveSession: hasLiveStream,
+    warmAudioSession,
+    getDiagState,
     primeSession,
     pauseSession,
     releaseSession,
@@ -522,6 +837,8 @@ export function createKoreanRecognizer({
   onResult,
   onError,
   onEnd,
+  onAutoListenFallback,
+  onDiagChange,
 }) {
   if (shouldUseWhisperStt()) {
     return createWhisperRecognizer({
@@ -533,9 +850,12 @@ export function createKoreanRecognizer({
       onResult,
       onError,
       onEnd,
+      onAutoListenFallback,
+      onDiagChange,
     });
   }
 
+  const browserEnv = detectBrowserEnv();
   const Ctor = getRecognitionCtor();
   if (!Ctor) {
     return {
@@ -543,11 +863,13 @@ export function createKoreanRecognizer({
       engine: "none",
       isActive: () => false,
       hasLiveSession: () => false,
-      primeSession: async () => ({ ok: false, reason: "unsupported" }),
+      warmAudioSession: () => false,
+      getDiagState: () => ({ browser: browserEnv.label, engine: "none", streamState: "unsupported", lastErrorName: "Unsupported" }),
+      primeSession: async () => ({ ok: false, reason: "unsupported", rawName: "Unsupported" }),
       pauseSession: () => {},
       releaseSession: () => {},
       start: () => {
-        if (typeof onError === "function") onError("unsupported");
+        if (typeof onError === "function") onError("unsupported", { rawName: "Unsupported", stage: "init" });
       },
       stop: () => {},
       abort: () => {},
@@ -859,6 +1181,20 @@ export function createKoreanRecognizer({
     engine: "webspeech",
     isActive: () => active,
     hasLiveSession: () => false,
+    warmAudioSession: () => false,
+    getDiagState: () => ({
+      browser: browserEnv.label,
+      browserId: browserEnv.id,
+      isIosSafari: false,
+      engine: "webspeech",
+      streamState: active ? "listening" : "ready",
+      audioCtxState: "n/a",
+      getUserMediaCalls: 0,
+      reuseCount: 0,
+      lastErrorName: "",
+      lastErrorStage: "",
+      lastErrorMessage: "",
+    }),
     primeSession: requestMicPermissionOnly,
     pauseSession: () => {},
     releaseSession: abort,

@@ -2754,6 +2754,38 @@ body {
   margin-top: 3px;
 }
 
+.mic-env-diag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px auto 0;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 9.8px;
+  line-height: 1.32;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: -0.01em;
+  color: rgba(226, 245, 235, 0.88);
+  background: rgba(15, 28, 22, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  max-width: 96%;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.mic-env-diag:empty {
+  display: none;
+}
+
+.mic-env-diag.has-err {
+  color: #ffe3b8;
+  background: rgba(135, 52, 12, 0.68);
+  border-color: rgba(255, 179, 102, 0.65);
+}
+
 @media (max-width: 360px) {
   .video-stage[data-main-view="self"] .teacher-view-slot {
     width: 96px;

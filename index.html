@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=9.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=10.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -285,6 +285,7 @@
             🔄 자동듣기
           </button>
         </div>
+        <div id="mic-env-diag" class="mic-env-diag" aria-live="polite"></div>
         <p class="dock-privacy">🔒 카메라 영상은 내 화면 전용(서버 전송 0%) · 음성만 실시간 인식 후 즉시 폐기</p>
       </footer>
     </div>
@@ -339,6 +340,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=9.0.0"></script>
+  <script type="module" src="./src/main.js?v=10.0.0"></script>
 </body>
 </html>

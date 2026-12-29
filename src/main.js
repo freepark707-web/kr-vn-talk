@@ -16,8 +16,10 @@ import {
 } from "./tts.js";
 import {
   createKoreanRecognizer,
+  detectBrowserEnv,
   isIosDevice,
   isIosNonSafari,
+  isIosSafari,
   isIosStandalonePwa,
   isSttSupported,
   requestMicPermissionOnly,
@@ -245,6 +247,9 @@ function renderGuidedUi() {
         tapBtn.addEventListener("click", () => {
           if (appState.busy) return;
           primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
           handleUserUtterance(sentenceText);
         });
       }
@@ -287,6 +292,9 @@ function renderGuidedUi() {
         b.addEventListener("click", () => {
           if (appState.busy) return;
           primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
           handleUserUtterance(choiceText);
         });
         wrap.appendChild(b);
@@ -518,14 +526,22 @@ function setTeacherState(nextState) {
               ? "탭해서 바로 말하기 · Nhấn để nói"
               : "Chạm để trả lời · 탭해서 말하기");
     } else if (ios) {
-      micLabel.textContent =
-        whisperMode && appState.autoListenEnabled && recognizer.hasLiveSession()
-          ? (appState.directionId === "ko_to_vi"
-              ? "자동듣기 준비됨 · 탭하면 바로 말하기"
-              : "Tự động nghe đã sẵn sàng · 탭하면 바로 말하기")
-          : (appState.directionId === "ko_to_vi"
-              ? "탭해서 베트남어로 말하기 (자동듣기 시작)"
-              : "Chạm 1 lần để nói · 한 번만 탭하면 자동듣기 시작");
+      if (whisperMode && appState.autoListenEnabled && recognizer.hasLiveSession()) {
+        micLabel.textContent =
+          appState.directionId === "ko_to_vi"
+            ? "자동듣기 준비됨 · 탭하면 바로 말하기"
+            : "Tự động nghe đã sẵn sàng · 탭하면 바로 말하기";
+      } else if (whisperMode && !appState.autoListenEnabled) {
+        micLabel.textContent =
+          appState.directionId === "ko_to_vi"
+            ? "말할 때 마이크 버튼을 눌러주세요 · Bấm micro để nói"
+            : "Bấm nút micro khi muốn nói · 말할 때 마이크 버튼을 눌러주세요";
+      } else {
+        micLabel.textContent =
+          appState.directionId === "ko_to_vi"
+            ? "탭해서 베트남어로 말하기 (자동듣기 시작)"
+            : "Chạm 1 lần để nói · 한 번만 탭하면 자동듣기 시작";
+      }
     } else {
       micLabel.textContent = dirCfg.micIdleLabel;
     }
@@ -931,6 +947,9 @@ function renderStarterHints(topic) {
     chip.addEventListener("click", () => {
       if (appState.busy) return;
       primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
       handleUserUtterance(primary);
     });
     wrap.appendChild(chip);
@@ -1081,7 +1100,13 @@ function scheduleAutoListenIfReady() {
   }
   const inCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
   if (!inCall || appState.busy || !appState.autoListenEnabled || !recognizer) return;
-  if (recognizer.engine !== "whisper" || !recognizer.hasLiveSession || !recognizer.hasLiveSession()) return;
+  if (recognizer.engine !== "whisper") return;
+  if (!recognizer.hasLiveSession || !recognizer.hasLiveSession()) {
+    if (isIosSafari()) {
+      switchToIosPushToTalk("StreamEnded", "afterTTS:noLiveStream");
+    }
+    return;
+  }
   if (recognizer.isActive && recognizer.isActive()) return;
 
   const delay = APP_CONFIG.stt.autoListenDelayMs || 450;
@@ -1090,7 +1115,12 @@ function scheduleAutoListenIfReady() {
     const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
     if (!stillInCall || appState.busy || !appState.autoListenEnabled) return;
     if (appState.teacherState !== "idle") return;
-    if (!recognizer || !recognizer.hasLiveSession || !recognizer.hasLiveSession()) return;
+    if (!recognizer || !recognizer.hasLiveSession || !recognizer.hasLiveSession()) {
+      if (isIosSafari()) {
+        switchToIosPushToTalk("StreamEnded", "afterTTS:noLiveStream");
+      }
+      return;
+    }
     if (recognizer.isActive && recognizer.isActive()) return;
     recognizer.start(getSttLangForCurrentTurn(), { fromAutoListen: true });
   }, delay);
@@ -1254,6 +1284,9 @@ function swapMainAndPip() {
 
 function startCall(topic) {
   primeTtsInGesture();
+  if (recognizer && typeof recognizer.warmAudioSession === "function") {
+    recognizer.warmAudioSession();
+  }
   appState.activeTopic = topic;
   appState.messages = [];
   appState.busy = false;
@@ -1268,12 +1301,105 @@ function startCall(topic) {
   renderDirectionUi();
   updateProxyBadge();
   renderAutoListenUi();
+  renderMicEnvDiag();
   startCallTimer();
   renderUserEcho("");
 
-  // ★ iPhone(Whisper 엔진)에서 자동듣기가 켜져 있으면 통화 시작 제스처 안에서 마이크 세션을 미리 깨워둠!
-  //   카메라 PiP(audio:false, 100% 로컬 전용)도 통화 진입 유저 제스처 흐름 안에서 자연스럽게 권한 요청(거부 시 조용히 마이크파형 폴백).
+  const launchOpeningSpeech = () => {
+    const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
+    if (!stillInCall) return;
+
+    if (isGuidedLevel()) {
+      // ★ 입문/초급1: 쉬운 한 문장 + 단어 1개 묻기 가이드 모드!
+      loadGuidedDeckFor(topic, appState.directionId);
+      presentCurrentGuidedSentence(true);
+      return;
+    }
+
+    // 초급2/중급: 기존 자유대화 100% 유지
+    renderGuidedUi();
+    const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
+    const openingMsg = {
+      role: "teacher",
+      target: opening.target,
+      pron: opening.pron,
+      translation: opening.translation,
+      correction: null,
+    };
+    appState.messages.push(openingMsg);
+    renderLatestTeacherCard(openingMsg);
+    renderStarterHints(topic);
+    setTeacherState("idle");
+
+    if (APP_CONFIG.ui.autoSpeakReply) {
+      speakTeacherText(openingMsg.target, false, { autoArmAfter: true });
+    }
+  };
+
+  renderAvatarModeToggle();
+  if (appState.avatarMode === "3d") {
+    setAvatarMode("3d");
+  } else if (teacher3d) {
+    teacher3d.stop();
+  }
+
+  const iosSafariWhisper = Boolean(isIosSafari() && recognizer && recognizer.engine === "whisper");
   const wantAutoCam = Boolean(selfCam && (!APP_CONFIG.cameraPip || APP_CONFIG.cameraPip.autoRequestOnCallStart !== false));
+
+  if (iosSafariWhisper) {
+    // ★ iOS Safari 전용 안정 경로:
+    //   1) 통화 진입 사용자 탭 안에서 getUserMedia({audio:true}) 1회 획득 후 세션 내내 유지!
+    //   2) 권한 팝업 중 TTS가 충돌·무음화되지 않도록 권한 응답 후 첫 인사 TTS 재생!
+    //   3) iOS Safari에서 2번째 getUserMedia({video})가 오디오 트랙을 끊지 않게 자동 카메라는 생략
+    //      (사용자가 원하면 하단 📷 카메라 버튼 탭으로 언제든 로컬 카메라 ON 가능!)
+    if (typeof recognizer.primeSession === "function" && (!recognizer.hasLiveSession || !recognizer.hasLiveSession())) {
+      // 먼저 화면 카드는 즉시 그려주고(빈 화면 방지), TTS 재생만 권한 확인 직후 실행
+      if (isGuidedLevel()) {
+        loadGuidedDeckFor(topic, appState.directionId);
+        presentCurrentGuidedSentence(false);
+      } else {
+        renderGuidedUi();
+        const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
+        const openingMsg = {
+          role: "teacher",
+          target: opening.target,
+          pron: opening.pron,
+          translation: opening.translation,
+          correction: null,
+        };
+        appState.messages.push(openingMsg);
+        renderLatestTeacherCard(openingMsg);
+        renderStarterHints(topic);
+        setTeacherState("idle");
+      }
+
+      recognizer
+        .primeSession()
+        .then((res) => {
+          const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
+          if (!stillInCall) return;
+          renderMicEnvDiag();
+          if (res && !res.ok) {
+            switchToIosPushToTalk(res.rawName || res.reason || "NotAllowedError", "startCall:prime");
+          }
+          const latest = getLatestTeacherMessage();
+          if (latest && APP_CONFIG.ui.autoSpeakReply) {
+            speakTeacherText(latest.target, false, { autoArmAfter: Boolean(res && res.ok) });
+          }
+        })
+        .catch(() => {
+          const latest = getLatestTeacherMessage();
+          if (latest && APP_CONFIG.ui.autoSpeakReply) {
+            speakTeacherText(latest.target, false, { autoArmAfter: false });
+          }
+        });
+      return;
+    }
+    launchOpeningSpeech();
+    return;
+  }
+
+  // ★ Android / PC / Zalo 등 기존 경로 100% 그대로 유지!
   if (
     recognizer &&
     recognizer.engine === "whisper" &&
@@ -1294,38 +1420,7 @@ function startCall(topic) {
     selfCam.start().catch(() => {});
   }
 
-  renderAvatarModeToggle();
-  if (appState.avatarMode === "3d") {
-    setAvatarMode("3d");
-  } else if (teacher3d) {
-    teacher3d.stop();
-  }
-
-  if (isGuidedLevel()) {
-    // ★ 입문/초급1: 쉬운 한 문장 + 단어 1개 묻기 가이드 모드!
-    loadGuidedDeckFor(topic, appState.directionId);
-    presentCurrentGuidedSentence(true);
-    return;
-  }
-
-  // 초급2/중급: 기존 자유대화 100% 유지
-  renderGuidedUi();
-  const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
-  const openingMsg = {
-    role: "teacher",
-    target: opening.target,
-    pron: opening.pron,
-    translation: opening.translation,
-    correction: null,
-  };
-  appState.messages.push(openingMsg);
-  renderLatestTeacherCard(openingMsg);
-  renderStarterHints(topic);
-  setTeacherState("idle");
-
-  if (APP_CONFIG.ui.autoSpeakReply) {
-    speakTeacherText(openingMsg.target, false, { autoArmAfter: true });
-  }
+  launchOpeningSpeech();
 }
 
 function endCall() {
@@ -1611,6 +1706,68 @@ function hideMicDiag() {
   if (bar) bar.classList.add("hidden");
 }
 
+function renderMicEnvDiag(diagOverride = null) {
+  const el = $("mic-env-diag");
+  if (!el) return;
+  const env = detectBrowserEnv();
+  const diag =
+    diagOverride ||
+    (recognizer && typeof recognizer.getDiagState === "function" ? recognizer.getDiagState() : null) ||
+    {};
+  const errName = String(diag.lastErrorName || "").trim();
+  const errStage = String(diag.lastErrorStage || "").trim();
+  const streamSt = String(diag.streamState || "");
+  const reuseCnt = Number(diag.reuseCount || 0);
+  const modeLbl = appState.autoListenEnabled ? "자동듣기" : "눌러서말하기";
+
+  const parts = [env.label];
+  if (recognizer && recognizer.engine === "whisper") {
+    if (streamSt === "live") {
+      parts.push(reuseCnt > 0 ? `🎤세션유지(재사용 ${reuseCnt})` : "🎤세션유지");
+    } else if (streamSt === "muted") {
+      parts.push("🎤음소거됨");
+    } else {
+      parts.push("🎤대기");
+    }
+    parts.push(modeLbl);
+  }
+  if (errName) {
+    parts.push(`⚠️ ${errName}${errStage ? ` (${errStage})` : ""}`);
+  }
+
+  el.textContent = parts.join(" · ");
+  el.classList.toggle("has-err", Boolean(errName));
+}
+
+function switchToIosPushToTalk(rawErrorName = "", stage = "") {
+  if (appState.pendingMicStartTimer) {
+    clearTimeout(appState.pendingMicStartTimer);
+    appState.pendingMicStartTimer = null;
+  }
+  const wasAuto = Boolean(appState.autoListenEnabled);
+  appState.autoListenEnabled = false;
+  renderAutoListenUi();
+  renderMicEnvDiag();
+  setTeacherState(appState.teacherState === "listening" ? "idle" : appState.teacherState);
+
+  const errSuffix = rawErrorName ? ` [${rawErrorName}]` : "";
+  if (typeof console !== "undefined" && typeof console.info === "function") {
+    console.info("[kr-vn-talk:iOS-diag] Auto-listen fallback -> Push-to-Talk:", rawErrorName, stage);
+  }
+  if (wasAuto || rawErrorName) {
+    showNotice(
+      `Bấm nút micro khi bạn muốn nói nhé!${errSuffix}`,
+      `말할 때 마이크 버튼을 눌러주세요${errSuffix}`,
+      "info"
+    );
+  }
+  if (rawErrorName === "NotAllowedError" || rawErrorName === "PermissionDeniedError" || rawErrorName === "SecurityError") {
+    showMicDiag(
+      `⚠️ [${detectBrowserEnv().label}] 마이크 권한 거부(${rawErrorName}). [설정→Safari→마이크 허용] 후 [🔓 마이크 권한 깨우기]를 눌러주세요.`
+    );
+  }
+}
+
 function initRecognizer() {
   recognizer = createKoreanRecognizer({
     onConnecting: () => {
@@ -1618,6 +1775,7 @@ function initRecognizer() {
     },
     onStart: () => {
       hideMicDiag();
+      renderMicEnvDiag();
       setTeacherState("listening");
       renderUserEcho("마이크 켜짐 — 지금 말씀하세요! · Hãy nói ngay!", true);
     },
@@ -1635,29 +1793,41 @@ function initRecognizer() {
     onResult: (finalText) => {
       appState.consecutiveSttFails = 0;
       hideMicDiag();
+      renderMicEnvDiag();
       handleUserUtterance(finalText);
     },
-    onError: (code) => {
+    onAutoListenFallback: (info) => {
+      const rawName = (info && info.rawName) || "AutoListenBlocked";
+      const stage = (info && info.stage) || "autoListen";
+      switchToIosPushToTalk(rawName, stage);
+    },
+    onDiagChange: (diag) => {
+      renderMicEnvDiag(diag);
+    },
+    onError: (code, detail) => {
       if (appState.teacherState === "listening") setTeacherState("idle");
       renderUserEcho("");
+      const env = detectBrowserEnv();
+      const rawName = String((detail && detail.rawName) || code || "unknown");
+      renderMicEnvDiag();
       if (code === "not-allowed" || code === "service-not-allowed") {
         $("text-input-bar").classList.remove("hidden");
         const iosHint = isIosDevice()
-          ? `⚠️ 아이폰 Safari 마이크/받아쓰기 차단(${code}). [설정→일반→키보드→받아쓰기 켜기] 후 [🔓 마이크 권한 깨우기]를 누르거나 키보드 🎤를 쓰세요.`
-          : `⚠️ 마이크 권한이 거부되었습니다(${code}). 아래 [🔓 마이크 권한 깨우기]를 눌러 허용해 주세요.`;
+          ? `⚠️ [${env.label}] 마이크 권한 차단(${rawName}). [설정→Safari→마이크 허용] 후 [🔓 마이크 권한 깨우기]를 누르거나 키보드 🎤를 쓰세요.`
+          : `⚠️ [${env.label}] 마이크 권한이 거부되었습니다(${rawName}). 아래 [🔓 마이크 권한 깨우기]를 눌러 허용해 주세요.`;
         showMicDiag(iosHint);
         showNotice(
-          "Vui lòng cho phép quyền micro (hoặc dùng micro 🎤 trên bàn phím ⌨️).",
+          `Vui lòng cho phép quyền micro (${rawName}) hoặc dùng 🎤 bàn phím ⌨️.`,
           isIosDevice()
-            ? "아이폰 [설정 → Safari → 마이크 허용]과 [키보드 받아쓰기]를 켜거나, 아래 입력창의 키보드 🎤 버튼으로 말하세요."
-            : "마이크 권한이 거부되었습니다. 브라우저 설정에서 허용하거나 아래 키보드 🎤 버튼으로 말하세요.",
+            ? `아이폰 [${env.label}] 마이크 차단(${rawName}). 말할 때 마이크 버튼을 눌러 권한을 허용하거나 키보드 🎤를 쓰세요.`
+            : `마이크 권한이 거부되었습니다(${rawName}). 브라우저 설정에서 허용하거나 키보드 🎤를 쓰세요.`,
           "warn"
         );
       } else if (code === "unsupported") {
-        showMicDiag("⚠️ 이 브라우저는 웹 마이크를 지원하지 않습니다. 아래 [⌨️ 키보드 🎤로 말하기]를 눌러 바로 대화하세요!");
+        showMicDiag(`⚠️ [${env.label}] 웹 마이크 미지원(${rawName}). 아래 [⌨️ 키보드 🎤로 말하기]를 눌러 바로 대화하세요!`);
         showNotice(
           "Trình duyệt chưa hỗ trợ micro. Hãy dùng Safari/Chrome hoặc micro 🎤 bàn phím ⌨️.",
-          "이 브라우저는 웹 음성인식을 지원하지 않습니다. Safari/Chrome 또는 아래 키보드 🎤 버튼으로 말하세요.",
+          `이 브라우저는 웹 음성인식을 지원하지 않습니다(${rawName}). Safari/Chrome 또는 키보드 🎤로 말하세요.`,
           "warn"
         );
         $("text-input-bar").classList.remove("hidden");
@@ -1666,18 +1836,18 @@ function initRecognizer() {
         $("text-input-bar").classList.remove("hidden");
         showMicDiag(
           isIosDevice()
-            ? `⚠️ Safari 마이크가 열리지 않았어요(${code}). [🔓 마이크 권한 깨우기] 누른 뒤 다시 탭하거나, [⌨️ 키보드 🎤]로 말하세요! (소리 안 들리면 측면 무음 스위치 해제)`
-            : `⚠️ 마이크가 열리지 않았어요(${code}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤]를 이용해 주세요.`
+            ? `⚠️ [${env.label}] 마이크 열기 실패(${rawName}). 말할 때 🎤 버튼을 직접 누르거나 [🔓 마이크 권한 깨우기]를 눌러보세요!`
+            : `⚠️ [${env.label}] 마이크가 열리지 않았어요(${rawName}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤]를 이용해 주세요.`
         );
         showNotice(
-          "Micro chưa mở được. Hãy bấm lại 1 lần nữa hoặc dùng nút 🎤 trên bàn phím bên dưới!",
-          `마이크가 바로 켜지지 않았어요(${code}). 아래 [🔓 마이크 권한 깨우기] 후 다시 눌러보세요!`,
+          `Micro chưa mở được (${rawName}). Hãy bấm nút micro khi nói nhé!`,
+          `마이크 열기 실패(${rawName}). 말할 때 마이크 버튼을 눌러주세요!`,
           "warn"
         );
       } else if (code === "network") {
         showNotice(
-          "Kết nối mạng bị gián đoạn.",
-          "네트워크 연결이 잠시 끊겼어요. 확인 후 다시 시도해 주세요.",
+          `Kết nối mạng bị gián đoạn (${rawName}).`,
+          `네트워크 연결이 잠시 끊겼어요(${rawName}). 확인 후 다시 시도해 주세요.`,
           "warn"
         );
       } else {
@@ -1685,10 +1855,10 @@ function initRecognizer() {
         appState.consecutiveSttFails += 1;
         if (appState.consecutiveSttFails >= 2) {
           $("text-input-bar").classList.remove("hidden");
-          showMicDiag(`⚠️ 목소리가 계속 인식되지 않았어요(${code}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤로 말하기]를 써보세요!`);
+          showMicDiag(`⚠️ [${env.label}] 목소리가 인식되지 않았어요(${rawName}). [🔓 마이크 권한 깨우기] 또는 [⌨️ 키보드 🎤]를 써보세요!`);
           showNotice(
             "Chưa nghe rõ giọng bạn. Bạn có thể bấm ô nhập bên dưới rồi dùng nút 🎤 bàn phím nhé!",
-            `목소리가 잘 안 들렸어요(${code}). 아래 입력창을 눌러 키보드 🎤(받아쓰기)로 말하면 100% 됩니다!`,
+            `목소리가 잘 안 들렸어요(${rawName}). 아래 입력창의 키보드 🎤(받아쓰기)로 말하면 100% 됩니다!`,
             "warn"
           );
         } else {
@@ -1702,6 +1872,7 @@ function initRecognizer() {
     },
     onEnd: () => {
       if (appState.teacherState === "listening") setTeacherState("idle");
+      renderMicEnvDiag();
     },
   });
 }
@@ -1724,6 +1895,8 @@ function bindEvents() {
     guidedPhase: appState.guidedPhase,
     guidedIndex: appState.guidedIndex,
     sttEngine: recognizer ? recognizer.engine : "none",
+    sttDiag: recognizer && typeof recognizer.getDiagState === "function" ? recognizer.getDiagState() : null,
+    browserEnv: detectBrowserEnv(),
     autoListenEnabled: appState.autoListenEnabled,
     mainView: appState.mainView,
     preferredMainView: appState.preferredMainView,
@@ -1742,6 +1915,9 @@ function bindEvents() {
     $("btn-guided-next").addEventListener("click", () => {
       if (appState.busy || !isGuidedLevel()) return;
       primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
       appState.guidedIndex = (appState.guidedIndex + 1) % Math.max(1, appState.guidedDeck.length);
       presentCurrentGuidedSentence(true);
     });
@@ -1753,8 +1929,12 @@ function bindEvents() {
       saveAutoListen(appState.autoListenEnabled);
       renderAutoListenUi();
       if (appState.autoListenEnabled) {
+        if (recognizer && typeof recognizer.warmAudioSession === "function") {
+          recognizer.warmAudioSession();
+        }
         if (recognizer && recognizer.engine === "whisper" && typeof recognizer.primeSession === "function") {
           recognizer.primeSession().then((r) => {
+            renderMicEnvDiag();
             if (r && r.ok) {
               showNotice(
                 "Đã bật tự động nghe — cô nói xong sẽ tự mở micro!",
@@ -1764,6 +1944,8 @@ function bindEvents() {
               if (appState.teacherState === "idle" && !appState.busy) {
                 scheduleAutoListenIfReady();
               }
+            } else {
+              switchToIosPushToTalk((r && (r.rawName || r.reason)) || "NotAllowedError", "autoListenToggle:prime");
             }
           });
         } else {
@@ -1831,6 +2013,9 @@ function bindEvents() {
     }
 
     primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
 
     const synthActuallySpeaking =
       "speechSynthesis" in window &&
@@ -1873,8 +2058,8 @@ function bindEvents() {
 
     if (!recognizer || !recognizer.supported) return;
 
-    // ★ Android/PC: 동기 WebSpeech rec.start() 유지 | iPhone: MediaRecorder+VAD+Whisper 스트림 시작!
-    recognizer.start(getSttLangForCurrentTurn());
+    // ★ Android/PC: 동기 WebSpeech rec.start() 유지 | iPhone: MediaRecorder+VAD+Whisper 세션 획득/재사용 시작!
+    recognizer.start(getSttLangForCurrentTurn(), { fromUserGesture: true });
   });
 
   $("btn-keyboard").addEventListener("click", () => {
@@ -1928,12 +2113,22 @@ function bindEvents() {
   if ($("btn-mic-unlock")) {
     $("btn-mic-unlock").addEventListener("click", async () => {
       stopSpeech();
+      primeTtsInGesture();
+      if (recognizer && typeof recognizer.warmAudioSession === "function") {
+        recognizer.warmAudioSession();
+      }
       showMicDiag("🔄 마이크 권한·오디오 세션 깨우는 중...");
-      const res = await requestMicPermissionOnly();
+      // ★ iOS(Whisper)는 스트림을 끊지 않고 세션 내내 유지하는 primeSession() 사용!
+      const res =
+        recognizer && recognizer.engine === "whisper" && typeof recognizer.primeSession === "function"
+          ? await recognizer.primeSession()
+          : await requestMicPermissionOnly();
+      renderMicEnvDiag();
       if (res.ok) {
-        showMicDiag("✅ 마이크 권한·세션 준비 완료! 이제 아래 초록색 🎤 버튼을 눌러 말씀하세요.");
+        showMicDiag(`✅ [${detectBrowserEnv().label}] 마이크 세션 유지 준비 완료! 이제 아래 🎤 버튼을 눌러 말씀하세요.`);
       } else {
-        showMicDiag(`⚠️ 권한 거부됨(${res.reason}). 아이폰 [설정→Safari→마이크 허용]을 켜거나 오른쪽 [⌨️ 키보드 🎤]로 말하세요.`);
+        const errLbl = res.rawName || res.reason || "denied";
+        showMicDiag(`⚠️ [${detectBrowserEnv().label}] 권한 거부됨(${errLbl}). 아이폰 [설정→Safari→마이크 허용]을 켜거나 [⌨️ 키보드 🎤]로 말하세요.`);
         $("text-input-bar").classList.remove("hidden");
       }
     });
@@ -1954,6 +2149,9 @@ function bindEvents() {
     if (!val || appState.busy) return;
     input.value = "";
     primeTtsInGesture();
+    if (recognizer && typeof recognizer.warmAudioSession === "function") {
+      recognizer.warmAudioSession();
+    }
     handleUserUtterance(val);
   });
 
