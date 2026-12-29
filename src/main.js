@@ -34,6 +34,7 @@ import {
   recordTurnMemory,
 } from "./memory.js";
 import { initInAppEscape } from "./inapp_escape.js";
+import { createSelfCameraPip } from "./camera_pip.js?v=1.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -70,6 +71,8 @@ const appState = {
   pendingMicStartTimer: null,
   consecutiveSttFails: 0,
   avatarMode: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.defaultMode) || "illust",
+  preferredMainView: (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self",
+  mainView: "teacher", // "self" (내 카메라 메인·선생님 PiP) | "teacher" (선생님 메인·내 PiP)
 };
 
 const FALLBACK_GUIDED_VI_TO_KO = [
@@ -325,6 +328,7 @@ function presentCurrentGuidedSentence(autoSpeak = true, leadNote = null) {
 
 let recognizer = null;
 let teacher3d = null;
+let selfCam = null;
 
 function getDirectionConfig(dirId = appState.directionId) {
   const map = APP_CONFIG.directions.items;
@@ -1198,7 +1202,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=5.0.0");
+      const mod = await import("./teacher_3d.js?v=6.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1230,11 +1234,31 @@ async function setAvatarMode(nextMode) {
   }
 }
 
+function syncVideoViewLayout() {
+  const stage = $("video-stage");
+  if (!stage) return;
+  const camActive = Boolean(selfCam && selfCam.isActive());
+  // ★ 카메라가 켜져 있으면 preferredMainView(기본 "self"=내가 메인·선생님 PiP),
+  //   카메라 OFF/거부/미지원이면 메인이 비지 않게 자동으로 선생님 메인("teacher") 폴백!
+  const effectiveMain = camActive ? appState.preferredMainView : "teacher";
+  appState.mainView = effectiveMain;
+  stage.dataset.mainView = effectiveMain;
+}
+
+function swapMainAndPip() {
+  if (!selfCam || !selfCam.isActive()) return false;
+  appState.preferredMainView = appState.mainView === "self" ? "teacher" : "self";
+  syncVideoViewLayout();
+  return true;
+}
+
 function startCall(topic) {
   primeTtsInGesture();
   appState.activeTopic = topic;
   appState.messages = [];
   appState.busy = false;
+  appState.preferredMainView = (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self";
+  syncVideoViewLayout();
   appState.memoryProfile = recordTopicVisit(topic, appState.activeLevelId, appState.directionId);
   updateReviewBadge();
 
@@ -1248,7 +1272,8 @@ function startCall(topic) {
   renderUserEcho("");
 
   // ★ iPhone(Whisper 엔진)에서 자동듣기가 켜져 있으면 통화 시작 제스처 안에서 마이크 세션을 미리 깨워둠!
-  //   (선생님 첫 문장 읽기가 끝나자마자 버튼 안 눌러도 자동으로 듣기 시작!)
+  //   카메라 PiP(audio:false, 100% 로컬 전용)도 통화 진입 유저 제스처 흐름 안에서 자연스럽게 권한 요청(거부 시 조용히 마이크파형 폴백).
+  const wantAutoCam = Boolean(selfCam && (!APP_CONFIG.cameraPip || APP_CONFIG.cameraPip.autoRequestOnCallStart !== false));
   if (
     recognizer &&
     recognizer.engine === "whisper" &&
@@ -1256,7 +1281,17 @@ function startCall(topic) {
     typeof recognizer.primeSession === "function" &&
     (!recognizer.hasLiveSession || !recognizer.hasLiveSession())
   ) {
-    recognizer.primeSession().catch(() => {});
+    recognizer
+      .primeSession()
+      .catch(() => {})
+      .finally(() => {
+        const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
+        if (stillInCall && wantAutoCam) {
+          selfCam.start().catch(() => {});
+        }
+      });
+  } else if (wantAutoCam) {
+    selfCam.start().catch(() => {});
   }
 
   renderAvatarModeToggle();
@@ -1304,6 +1339,8 @@ function endCall() {
     else recognizer.abort();
   }
   if (teacher3d) teacher3d.stop();
+  if (selfCam) selfCam.stop();
+  syncVideoViewLayout();
   stopCallTimer();
   appState.busy = false;
   appState.consecutiveSttFails = 0;
@@ -1688,6 +1725,9 @@ function bindEvents() {
     guidedIndex: appState.guidedIndex,
     sttEngine: recognizer ? recognizer.engine : "none",
     autoListenEnabled: appState.autoListenEnabled,
+    mainView: appState.mainView,
+    preferredMainView: appState.preferredMainView,
+    cameraPip: selfCam ? selfCam.getStatus() : null,
     three: teacher3d ? teacher3d.getDebugInfo() : null,
   });
 
@@ -1695,6 +1735,7 @@ function bindEvents() {
     setState: (st) => setTeacherState(st),
     setExpression: (expr, ms) => teacher3d && teacher3d.setExpression && teacher3d.setExpression(expr, ms),
     pulseBoundary: () => teacher3d && teacher3d.pulseSpeechBoundary && teacher3d.pulseSpeechBoundary(),
+    swapView: () => swapMainAndPip(),
   };
 
   if ($("btn-guided-next")) {
@@ -1842,6 +1883,48 @@ function bindEvents() {
     if (!bar.classList.contains("hidden")) $("text-input").focus();
   });
 
+  async function handleCameraToggle() {
+    if (!selfCam) return;
+    const res = await selfCam.toggle();
+    if (!res.ok && res.reason === "denied") {
+      showNotice(
+        "Chưa cấp quyền camera — giữ chế độ sóng micro nhé (video không bao giờ gửi lên máy chủ).",
+        "카메라 권한이 꺼져 있어 마이크 파형 PiP로 유지합니다. (허용해도 영상은 내 화면 전용 · 전송 0%)",
+        "info"
+      );
+    } else if (!res.ok && res.reason === "unsupported") {
+      showNotice(
+        "Không tìm thấy camera — giữ chế độ sóng micro nhé.",
+        "사용 가능한 카메라가 없어 마이크 파형 PiP로 표시합니다.",
+        "info"
+      );
+    }
+  }
+
+  if ($("btn-camera")) {
+    $("btn-camera").addEventListener("click", handleCameraToggle);
+  }
+  if ($("teacher-view-slot")) {
+    $("teacher-view-slot").addEventListener("click", () => {
+      // 선생님이 우상단 PiP에 있을 때 탭하면 메인으로 스왑!
+      if (appState.mainView === "self") {
+        swapMainAndPip();
+      }
+    });
+  }
+  if ($("self-mic-pip")) {
+    $("self-mic-pip").addEventListener("click", () => {
+      // 내가 우상단 PiP에 있을 때 탭하면 내가 메인으로 원복! (카메라 OFF 상태면 카메라 켜기)
+      if (appState.mainView === "teacher") {
+        if (selfCam && selfCam.isActive()) {
+          swapMainAndPip();
+        } else {
+          handleCameraToggle();
+        }
+      }
+    });
+  }
+
   if ($("btn-mic-unlock")) {
     $("btn-mic-unlock").addEventListener("click", async () => {
       stopSpeech();
@@ -1941,6 +2024,13 @@ async function init() {
   buildLevelControls();
   buildSpeedControls();
   initRecognizer();
+  selfCam = createSelfCameraPip({
+    pipEl: $("self-mic-pip"),
+    videoEl: $("self-cam-video"),
+    camBtnEl: $("btn-camera"),
+    config: APP_CONFIG.cameraPip || {},
+    onStateChange: () => syncVideoViewLayout(),
+  });
   appState.autoListenEnabled = loadSavedAutoListen();
   renderAutoListenUi();
   bindEvents();

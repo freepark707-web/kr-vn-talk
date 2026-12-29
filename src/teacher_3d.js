@@ -296,18 +296,27 @@ export function createTeacher3DController(containerEl) {
 
   function syncSize() {
     if (!renderer || !camera || !containerEl) return;
-    const w = Math.max(120, containerEl.clientWidth || 390);
-    const h = Math.max(120, containerEl.clientHeight || 844);
+    const w = Math.max(64, containerEl.clientWidth || 390);
+    const h = Math.max(64, containerEl.clientHeight || 844);
     const aspect = w / h;
     camera.aspect = aspect;
 
     const baseCam = cfg.camera || { fov: 30, x: 0, y: 1.44, z: 1.56, lookAtY: 1.32 };
+    const isPip = w < 190;
     const isPortrait = aspect < 0.72;
-    const targetZ = isPortrait ? baseCam.z : (baseCam.landscapeZ || baseCam.z);
-    const targetLookY = isPortrait ? baseCam.lookAtY : (baseCam.landscapeLookAtY || baseCam.lookAtY + 0.03);
-    camera.fov = isPortrait ? baseCam.fov : Math.max(25, baseCam.fov - 2);
-    camera.position.set(baseCam.x, baseCam.y, targetZ);
-    camera.lookAt(0, targetLookY, 0);
+
+    if (isPip) {
+      // ★ 우상단 작은 PiP 창: 자막이 없으므로 선생님 얼굴·눈·3D 입모양을 정중앙에 또렷하게 클로즈업!
+      camera.fov = baseCam.pipFov || 28;
+      camera.position.set(baseCam.x || 0, baseCam.pipY || 1.53, baseCam.pipZ || 0.94);
+      camera.lookAt(0, baseCam.pipLookAtY || 1.49, 0);
+    } else {
+      const targetZ = isPortrait ? baseCam.z : (baseCam.landscapeZ || baseCam.z);
+      const targetLookY = isPortrait ? baseCam.lookAtY : (baseCam.landscapeLookAtY || baseCam.lookAtY + 0.03);
+      camera.fov = isPortrait ? baseCam.fov : Math.max(25, baseCam.fov - 2);
+      camera.position.set(baseCam.x, baseCam.y, targetZ);
+      camera.lookAt(0, targetLookY, 0);
+    }
 
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
@@ -709,6 +718,8 @@ export function createTeacher3DController(containerEl) {
       exposure: renderer ? Number(renderer.toneMappingExposure.toFixed(2)) : rCfg.exposure,
       pixelRatio: renderer ? Number(renderer.getPixelRatio().toFixed(2)) : 1,
       alphaCanvas: true,
+      isPipSize: Boolean(containerEl && containerEl.clientWidth > 0 && containerEl.clientWidth < 190),
+      canvasSize: containerEl ? { w: containerEl.clientWidth, h: containerEl.clientHeight } : null,
       bgBlurPx: rCfg.bgBlurPx ?? 5.5,
       dofEnabled: Boolean(rCfg.dofEnabled),
       morphMeshCount: morphMeshes.length,

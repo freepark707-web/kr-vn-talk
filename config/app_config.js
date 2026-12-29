@@ -288,6 +288,16 @@ export const APP_CONFIG = {
     sessionGuardKey: "kr_vn_talk_inapp_escaped_v1",
   },
 
+  // Zalo/FaceTime 스타일 양방향 영상통화 (기본: 내 카메라 메인 + 우상단 선생님 PiP, 탭하면 스왑 · 100% 로컬 전용)
+  cameraPip: {
+    enabled: true,
+    defaultMainView: "self", // "self" (내가 메인·선생님 PiP) | "teacher" (선생님 메인·내가 PiP)
+    autoRequestOnCallStart: true,
+    mirror: true,
+    idealWidth: 720,
+    idealHeight: 1280,
+  },
+
   // 3D 선생님 모드 설정 (기본 = "illust" 일러스트 · 3D 토글 선택 시에만 지연 로드)
   // ★ 아바타 GLB 경로 / 조명·노출 / HDRI / 배경 보케 blur / 비세임 / 표정 전부 여기서 관리 (꼬룡이 4형제 재사용 대비)
   teacher3d: {
@@ -296,7 +306,7 @@ export const APP_CONFIG = {
     targetHeight: 1.70,
     maxPixelRatio: 2,
     gestureBlendSpeed: 6.0,
-    // 몰입형 세로 영상통화 bust 샷 카메라 (상단 바와 하단 자막 사이 중앙에 얼굴·어깨·아늑한 배경 균형 배치)
+    // 몰입형 세로 영상통화 bust 샷 카메라 (메인 풀스크린 / 데스크탑 / 우상단 PiP 각각 최적 프레이밍)
     camera: {
       fov: 30,
       x: 0.0,
@@ -306,6 +316,11 @@ export const APP_CONFIG = {
       // 가로 화면(데스크탑) 미세 보정
       landscapeZ: 1.52,
       landscapeLookAtY: 1.35,
+      // 우상단 작은 PiP 창일 때: 자막이 없으므로 얼굴·입모양이 중앙에 크게 보이도록 타이트 클로즈업!
+      pipFov: 28,
+      pipY: 1.53,
+      pipZ: 0.94,
+      pipLookAtY: 1.49,
     },
     // ★ 영화급 인물사진 렌더 설정 (아이폰 Safari 60fps 우선 · 꼬룡이 4형제 재사용 가능)
     render: {
