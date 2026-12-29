@@ -4,15 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=14.0.0";
-import { romanizeKorean } from "./romanize.js?v=14.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=14.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=14.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
+import { romanizeKorean } from "./romanize.js?v=15.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=15.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=15.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=14.0.0";
+} from "./memory.js?v=15.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -57,16 +57,129 @@ function normalizeCorrection(rawCorr, directionId = "vi_to_ko") {
   return null;
 }
 
-function detectInputLangKind(text, directionId = "vi_to_ko") {
-  const s = String(text || "");
+function normalizeCompare(s) {
+  return String(s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/[^a-z0-9가-힣\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function computeSentenceOverlap(spoken, expected) {
+  const a = normalizeCompare(spoken);
+  const b = normalizeCompare(expected);
+  if (!a || !b) return 0;
+  if (a === b || a.includes(b) || b.includes(a)) return 1;
+
+  const isKoreanExpected = /[가-힣]/.test(b);
+  const aToks = a.split(" ").filter(Boolean);
+  const bToks = b.split(" ").filter(Boolean);
+  let tokHit = 0;
+  for (const bt of bToks) {
+    if (
+      aToks.some((at) =>
+        isKoreanExpected
+          ? at === bt || (bt.length >= 2 && (at.includes(bt) || bt.includes(at)))
+          : at === bt
+      )
+    ) {
+      tokHit += 1;
+    }
+  }
+  const tokScore = bToks.length ? tokHit / Math.max(bToks.length, Math.min(aToks.length, bToks.length + 2)) : 0;
+
+  // 라틴/베트남어 문장은 알파벳 단위 겹침(a,o,i,t,n)이 허위 매칭을 유발하므로 단어(음절) 일치율만 사용!
+  if (!isKoreanExpected) {
+    return Number(tokScore.toFixed(2));
+  }
+
+  // 한국어는 띄어쓰기 차이를 보정하기 위해 한글 2-gram(연속 2음절) 겹침만 보조로 사용
+  const aCompact = a.replace(/\s+/g, "");
+  const bCompact = b.replace(/\s+/g, "");
+  if (bCompact.length < 2 || aCompact.length < 2) return Number(tokScore.toFixed(2));
+  const aBigrams = new Set();
+  for (let i = 0; i < aCompact.length - 1; i += 1) aBigrams.add(aCompact.slice(i, i + 2));
+  let bgHit = 0;
+  const totalBg = bCompact.length - 1;
+  for (let i = 0; i < totalBg; i += 1) {
+    if (aBigrams.has(bCompact.slice(i, i + 2))) bgHit += 1;
+  }
+  const bigramScore = totalBg > 0 ? bgHit / totalBg : 0;
+  return Number(Math.max(tokScore, bigramScore).toFixed(2));
+}
+
+export function assessLearnerUtterance(
+  text,
+  { directionId = "vi_to_ko", expectedSentence = "", expectedTurnLang = "target" } = {}
+) {
+  const s = String(text || "").trim();
   const koCount = (s.match(/[가-힣]/g) || []).length;
   const viCount = (s.match(/[A-Za-zÀ-ỹđĐ]/g) || []).length;
-  if (koCount === 0 && viCount === 0) return "unknown";
-  const spoken = koCount >= viCount ? "ko" : "vi";
-  if (directionId === "ko_to_vi") {
-    return spoken === "ko" ? "native" : "target";
+  const totalLetters = koCount + viCount;
+
+  // 글자 자체가 거의 없거나 의미 없는 노이즈(단일 자모/기호/반복 문자) 감지
+  const isNoisy =
+    totalLetters === 0 ||
+    (totalLetters === 1 && !/^(네|응|예|야|오|아|어|ừ|à|ơ|ạ)$/i.test(s)) ||
+    /^(.)\1{4,}$/.test(s.replace(/\s+/g, ""));
+
+  if (isNoisy) {
+    return {
+      spokenLang: "unclear",
+      inputKind: "unclear",
+      alignment: "unclear_or_garbled",
+      matchRatio: 0,
+      koCount,
+      viCount,
+    };
   }
-  return spoken === "vi" ? "native" : "target";
+
+  let spokenLang = "ko";
+  if (koCount > 0 && viCount > 0) {
+    const ratio = Math.min(koCount, viCount) / Math.max(koCount, viCount);
+    spokenLang = ratio >= 0.35 ? "mixed" : koCount >= viCount ? "ko" : "vi";
+  } else {
+    spokenLang = koCount >= viCount ? "ko" : "vi";
+  }
+
+  let inputKind = "target";
+  if (spokenLang === "mixed") {
+    inputKind = "mixed";
+  } else if (directionId === "ko_to_vi") {
+    inputKind = spokenLang === "ko" ? "native" : "target";
+  } else {
+    inputKind = spokenLang === "vi" ? "native" : "target";
+  }
+
+  const matchRatio = expectedSentence ? computeSentenceOverlap(s, expectedSentence) : 0;
+
+  let alignment = "target_free";
+  if (inputKind === "native") {
+    alignment = "native_input";
+  } else if (expectedSentence && expectedTurnLang === "target") {
+    if (matchRatio >= 0.45) alignment = "target_match";
+    else if (matchRatio >= 0.34) alignment = "target_partial";
+    else alignment = "target_mismatch";
+  }
+
+  return {
+    spokenLang,
+    inputKind,
+    alignment,
+    matchRatio,
+    koCount,
+    viCount,
+  };
+}
+
+function detectInputLangKind(text, directionId = "vi_to_ko") {
+  const a = assessLearnerUtterance(text, { directionId });
+  if (a.inputKind === "unclear") return "unknown";
+  if (a.inputKind === "mixed") return "native";
+  return a.inputKind;
 }
 
 function buildSpeechSegments({ coach, coachLang, target, targetLang }) {
@@ -186,7 +299,49 @@ function tryParseJsonReply(text, directionId = "vi_to_ko") {
 function buildGuidedPromptBlock(guidedContext, directionId) {
   if (!guidedContext) return "";
   const isKoToVi = directionId === "ko_to_vi";
-  const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
+  const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget || ""}'`, "은/는");
+  if (guidedContext.phase === "native_interlude") {
+    if (isKoToVi) {
+      return [
+        "\n[가이드 대화 중 — 학습자가 한국어(네이티브)로 질문/대화함 · ⚠️ 오칭찬 절대 금지!]",
+        `현재 연습하던 베트남어 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})이지만, 학습자가 따라 말하기 대신 한국어로 질문하거나 이야기했습니다.`,
+        "규칙:",
+        "1. ⚠️ 절대 '잘 따라 하셨어요 / 발음이 좋아요' 같은 오칭찬을 하지 마세요! 학습자는 아직 베트남어를 따라 말하지 않았습니다.",
+        "2. 먼저 한국어(coach)로 학습자의 질문이나 말에 진심으로 정확하게 답하고 공감해 주세요.",
+        `3. 학습자가 특정 표현을 물어봤다면 그 상황에 맞는 하노이 베트남어 1문장을 vi에 제시하고, 일상 잡담/질문이었다면 답해 준 뒤 원래 연습 문장 "${guidedContext.sentence}" 또는 자연스럽게 이어지는 짧은 베트남어 1문장을 vi에 제시해 부드럽게 따라 말해 보자고 권하세요.`,
+        "4. 한국어 조사(은/는·이/가·을/를) 100% 정확 필수.",
+      ].join("\n");
+    }
+    return [
+      "\n[가이드 대화 중 — 학습자가 베트남어(네이티브)로 질문/대화함 · ⚠️ 오칭찬 절대 금지!]",
+      `현재 연습하던 한국어 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})이지만, 학습자가 따라 말하기 대신 베트남어로 질문하거나 이야기했습니다.`,
+      "규칙:",
+      "1. ⚠️ 절대 '잘 따라 하셨어요 / 한국어가 자연스러워요' 같은 오칭찬을 하지 마세요! 학습자는 아직 한국어를 따라 말하지 않았습니다.",
+      "2. 먼저 베트남어(coach)로 학습자의 질문이나 말에 진심으로 친절하게 답하고 공감해 주세요.",
+      `3. 학습자가 특정 표현을 물었다면 그 상황에 맞는 한국어 1문장을 ko에 제시하고, 아니라면 답해 준 뒤 "${guidedContext.sentence}" 또는 자연스러운 쉬운 한국어 1문장을 ko에 제시해 천천히 따라 말해 보자고 권하세요.`,
+      "4. 한국어 조사(은/는·이/가·을/를) 100% 정확 필수.",
+    ].join("\n");
+  }
+  if (guidedContext.phase === "retry_repeat") {
+    if (isKoToVi) {
+      return [
+        "\n[가이드 대화 중 — 입력이 연습 문장과 크게 다르거나 잘 안 들림 · ⚠️ 오칭찬 절대 금지!]",
+        `기대한 베트남어 연습 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})였는데, 인식된 입력("${guidedContext.heardText || ""}")이 연습 문장과 맞지 않거나 불명확합니다.`,
+        "규칙:",
+        "1. ⚠️ 절대 '잘했어요 / 아주 자연스러워요 / 잘 따라 하셨어요'라고 칭찬하지 마세요!",
+        "2. 한국어(coach)로 '방금 말씀이 조금 잘 안 들렸어요 / 다른 말로 인식된 것 같아요'처럼 따뜻하고 솔직하게 안내한 뒤, 천천히 다시 말해 보자고 부드럽게 권하세요.",
+        `3. vi 필드에는 다시 따라 해 볼 문장 "${guidedContext.sentence}"를 정확히 적어 주세요.`,
+      ].join("\n");
+    }
+    return [
+      "\n[가이드 대화 중 — 입력이 연습 문장과 크게 다르거나 잘 안 들림 · ⚠️ 오칭찬 절대 금지!]",
+      `기대한 한국어 연습 문장은 "${guidedContext.sentence}"(${guidedContext.meaning})였는데, 인식된 입력("${guidedContext.heardText || ""}")이 연습 문장과 맞지 않거나 불명확합니다.`,
+      "규칙:",
+      "1. ⚠️ 절대 '잘했어요 / 발음이 좋아요'라고 칭찬하지 마세요!",
+      "2. 베트남어(coach)로 'Cô nghe chưa rõ lắm / hình như mic bắt nhầm rồi, không sao đâu!'처럼 따뜻하고 솔직하게 안내한 뒤 천천히 다시 따라 말해 보자고 권하세요.",
+      `3. ko 필드에는 다시 따라 해 볼 문장 "${guidedContext.sentence}"를 정확히 적어 주세요.`,
+    ].join("\n");
+  }
   if (guidedContext.phase === "after_repeat") {
     if (isKoToVi) {
       return [
@@ -234,7 +389,45 @@ function buildGuidedPromptBlock(guidedContext, directionId) {
 function buildLocalDemoReply(topic, userText, directionId = "vi_to_ko", guidedContext = null) {
   if (guidedContext) {
     const isKoToVi = directionId === "ko_to_vi";
-    const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
+    const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget || ""}'`, "은/는");
+    if (guidedContext.phase === "native_interlude") {
+      if (isKoToVi) {
+        return normalizeTeacherReply({
+          coach: `아, 궁금하신 말씀 잘 들었어요! 편하게 한국어로 물어보셔도 언제든 괜찮아요. 지금 연습하던 이 표현부터 같이 입에 익혀 볼까요?`,
+          vi: guidedContext.sentence,
+          ko: guidedContext.meaning,
+          next_turn_expect: "target",
+          correction: null,
+        }, "ko_to_vi");
+      }
+      return normalizeTeacherReply({
+        coach: `Cô hiểu rồi! Bạn cứ thoải mái hỏi bằng tiếng Việt bất cứ lúc nào nhé. Mình cùng thử nhắc lại câu tiếng Hàn này trước nha!`,
+        ko: guidedContext.sentence,
+        vi: guidedContext.meaning,
+        roman: romanizeKorean(guidedContext.sentence),
+        next_turn_expect: "target",
+        correction: null,
+      }, "vi_to_ko");
+    }
+    if (guidedContext.phase === "retry_repeat") {
+      if (isKoToVi) {
+        return normalizeTeacherReply({
+          coach: `방금 말씀이 조금 잘 안 들렸어요! 괜찮아요, 천천히 이 문장을 한 번 더 따라 말해 보실래요?`,
+          vi: guidedContext.sentence,
+          ko: guidedContext.meaning,
+          next_turn_expect: "target",
+          correction: null,
+        }, "ko_to_vi");
+      }
+      return normalizeTeacherReply({
+        coach: `Ôi, cô nghe chưa rõ lắm! Không sao đâu, bạn thử nói chậm lại câu này một lần nữa nhé!`,
+        ko: guidedContext.sentence,
+        vi: guidedContext.meaning,
+        roman: romanizeKorean(guidedContext.sentence),
+        next_turn_expect: "target",
+        correction: null,
+      }, "vi_to_ko");
+    }
     if (guidedContext.phase === "after_repeat") {
       if (isKoToVi) {
         return normalizeTeacherReply({
@@ -406,6 +599,8 @@ export async function requestTeacherReply({
   history,
   userMessage,
   guidedContext = null,
+  expectedSentence = "",
+  expectedTurnLang = "target",
   onSlow,
 }) {
   const proxyUrl = getActiveProxyUrl();
@@ -455,13 +650,22 @@ export async function requestTeacherReply({
       topic && topic.contextKo
         ? `\n[현재 시작 주제]: ${topic.category_ko} (${topic.contextKo})`
         : "";
-    const inputKind = detectInputLangKind(userMessage, directionId);
-    const turnCue =
-      inputKind === "native"
-        ? "\n[이번 턴 감지]: 학습자가 네이티브 언어로 질문/대화했습니다. 네이티브(coach)로 친절히 설명하고, 바로 따라 할 타겟 1문장을 제시해 연습을 유도하세요."
-        : inputKind === "target"
-          ? "\n[이번 턴 감지]: 학습자가 타겟 언어로 연습/발화했습니다. 네이티브(coach)로 따뜻한 칭찬 + 고칠 점 1개만 정성 피드백(점수 금지) 후, 자연스러운 다음 타겟 표현/후속 질문을 이어가세요."
-          : "";
+    const assessment = assessLearnerUtterance(userMessage, {
+      directionId,
+      expectedSentence,
+      expectedTurnLang,
+    });
+    let turnCue = "";
+    if (assessment.alignment === "unclear_or_garbled") {
+      turnCue =
+        "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. ⚠️ 절대 '잘했어요'라고 오칭찬하지 마세요! '잘 안 들렸어요 / 다시 한번 편하게 말해 볼까요?'처럼 부드럽게 다시 유도하세요.";
+    } else if (assessment.inputKind === "native" || assessment.inputKind === "mixed") {
+      turnCue =
+        "\n[이번 턴 감지 — 네이티브 언어로 질문/대화]: 학습자가 타겟 연습 대신 네이티브 언어로 말하거나 질문했습니다. ⚠️ 절대 '발음이 좋아요 / 잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 질문·말에 정확히 답하고 공감한 뒤, 지금 상황에 딱 맞는 타겟 1문장을 제시해 부드럽게 연습을 유도하세요.";
+    } else if (assessment.inputKind === "target") {
+      turnCue =
+        "\n[이번 턴 감지 — 타겟 언어 발화]: 학습자가 타겟 언어로 말했습니다. 단, 방금 대화 맥락·기대한 표현과 실제로 어울릴 때만 구체적으로 칭찬 + 고칠 점 1개 피드백하세요. 만약 문맥과 완전히 동떨어지거나 음성인식 오타처럼 보이면 무작정 칭찬하지 말고 부드럽게 뜻을 확인하며 다시 유도하세요.";
+    }
     const guidedBlock = buildGuidedPromptBlock(guidedContext, directionId);
 
     const composedSystemPrompt = [

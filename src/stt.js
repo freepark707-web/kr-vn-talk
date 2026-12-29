@@ -8,12 +8,15 @@
 //   4) isFinal 650ms 빠른 확정 + iOS interim-only 2.2s 자동 확정 + 수동종료/에러 시 텍스트 100% 구출
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=14.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+const IS_ANDROID =
+  typeof navigator !== "undefined" && !IS_IOS && /Android/i.test(navigator.userAgent || "");
 
 function getRecognitionCtor() {
   if (typeof window === "undefined") return null;
@@ -36,15 +39,20 @@ export function isWhisperSttSupported() {
 }
 
 export function shouldUseWhisperStt() {
-  // ★ iPhone(Safari/Chrome/PWA 전체)은 kr-vn-tutor 번역 모드에서 검증된 MediaRecorder+VAD+Whisper 엔진 사용!
-  //   Android/PC는 기존 Web Speech API를 그대로 유지하되, 미지원 시에만 Whisper 폴백.
-  if (IS_IOS && isWhisperSttSupported()) return true;
+  // ★ iOS + Android 모바일 전체: 멀티링궐 자동감지 Cloud Whisper(Groq Large v3 Turbo) 우선!
+  //   (Android Web Speech는 1언어 고정이라 네이티브 질문 시 타겟어로 오인식되는 버그 근본 해결!)
+  //   Android에서 Whisper 실패 시에만 Web Speech로 자동 폴백. 데스크탑 PC는 기존 Web Speech 유지(미지원 시 Whisper).
+  if ((IS_IOS || IS_ANDROID) && isWhisperSttSupported()) return true;
   if (!getRecognitionCtor() && isWhisperSttSupported()) return true;
   return false;
 }
 
 export function isIosDevice() {
   return IS_IOS;
+}
+
+export function isAndroidDevice() {
+  return IS_ANDROID;
 }
 
 export function isIosStandalonePwa() {
@@ -130,14 +138,22 @@ function detachRec(r) {
 
 function pickRecorderMime() {
   if (typeof window === "undefined" || typeof window.MediaRecorder === "undefined" || !window.MediaRecorder.isTypeSupported) {
-    return { mime: "", ext: "mp4" };
+    return { mime: "", ext: IS_ANDROID ? "webm" : "mp4" };
   }
-  const candidates = [
-    { mime: "audio/mp4", ext: "mp4" },
-    { mime: "audio/webm;codecs=opus", ext: "webm" },
-    { mime: "audio/webm", ext: "webm" },
-    { mime: "audio/ogg;codecs=opus", ext: "ogg" },
-  ];
+  // ★ Android Chrome은 네이티브 Opus WebM이 가장 안정적 · iOS Safari는 기존 검증된 audio/mp4 최우선 유지!
+  const candidates = IS_ANDROID
+    ? [
+        { mime: "audio/webm;codecs=opus", ext: "webm" },
+        { mime: "audio/webm", ext: "webm" },
+        { mime: "audio/mp4", ext: "mp4" },
+        { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+      ]
+    : [
+        { mime: "audio/mp4", ext: "mp4" },
+        { mime: "audio/webm;codecs=opus", ext: "webm" },
+        { mime: "audio/webm", ext: "webm" },
+        { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+      ];
   for (const c of candidates) {
     try {
       if (window.MediaRecorder.isTypeSupported(c.mime)) return c;
@@ -145,7 +161,7 @@ function pickRecorderMime() {
       /* ignore */
     }
   }
-  return { mime: "", ext: "mp4" };
+  return { mime: "", ext: IS_ANDROID ? "webm" : "mp4" };
 }
 
 function sanitizeWhisperTranscript(raw, expectedLang, speechDetected) {
@@ -834,33 +850,15 @@ function createWhisperRecognizer({
   };
 }
 
-export function createKoreanRecognizer({
+function createWebSpeechRecognizer({
   onConnecting,
   onStart,
   onSpeechDetected,
-  onAudioLevel,
   onInterim,
   onResult,
   onError,
   onEnd,
-  onAutoListenFallback,
-  onDiagChange,
 }) {
-  if (shouldUseWhisperStt()) {
-    return createWhisperRecognizer({
-      onConnecting,
-      onStart,
-      onSpeechDetected,
-      onAudioLevel,
-      onInterim,
-      onResult,
-      onError,
-      onEnd,
-      onAutoListenFallback,
-      onDiagChange,
-    });
-  }
-
   const browserEnv = detectBrowserEnv();
   const Ctor = getRecognitionCtor();
   if (!Ctor) {
@@ -1207,5 +1205,163 @@ export function createKoreanRecognizer({
     start,
     stop,
     abort,
+  };
+}
+
+export function createKoreanRecognizer({
+  onConnecting,
+  onStart,
+  onSpeechDetected,
+  onAudioLevel,
+  onInterim,
+  onResult,
+  onError,
+  onEnd,
+  onAutoListenFallback,
+  onDiagChange,
+  onEngineFallback,
+}) {
+  if (!shouldUseWhisperStt()) {
+    return createWebSpeechRecognizer({
+      onConnecting,
+      onStart,
+      onSpeechDetected,
+      onInterim,
+      onResult,
+      onError,
+      onEnd,
+    });
+  }
+
+  // ★ iOS(Safari/Zalo/Chrome iOS): 기존 검증 완료된 Whisper 영구 세션 엔진 100% 그대로 유지!
+  if (IS_IOS || !getRecognitionCtor()) {
+    return createWhisperRecognizer({
+      onConnecting,
+      onStart,
+      onSpeechDetected,
+      onAudioLevel,
+      onInterim,
+      onResult,
+      onError,
+      onEnd,
+      onAutoListenFallback,
+      onDiagChange,
+    });
+  }
+
+  // ★ Android: Cloud Whisper(멀티링궐 자동감지) 최우선 + Whisper 실패 시에만 Web Speech 비상 폴백!
+  let usingFallback = false;
+  let fallbackReason = "";
+  let fallbackRec = null;
+
+  function ensureFallbackRec() {
+    if (!fallbackRec) {
+      fallbackRec = createWebSpeechRecognizer({
+        onConnecting,
+        onStart,
+        onSpeechDetected,
+        onInterim,
+        onResult,
+        onError,
+        onEnd,
+      });
+    }
+    return fallbackRec;
+  }
+
+  const whisperRec = createWhisperRecognizer({
+    onConnecting,
+    onStart,
+    onSpeechDetected,
+    onAudioLevel,
+    onInterim,
+    onResult,
+    onAutoListenFallback,
+    onDiagChange,
+    onEnd,
+    onError: (code, detail) => {
+      const stage = String((detail && detail.stage) || "");
+      const rawName = String((detail && detail.rawName) || code || "");
+      // 권한 거부(not-allowed)나 무음(no-speech)은 폴백 사유가 아님 — Whisper 네트워크/녹음기 실패 시에만 Web Speech 폴백!
+      const shouldFailover =
+        !usingFallback &&
+        (code === "network" ||
+          code === "start-failed" ||
+          (code === "audio-capture" && rawName !== "NotFoundError") ||
+          stage === "whisper");
+
+      if (shouldFailover) {
+        usingFallback = true;
+        fallbackReason = rawName || code;
+        try {
+          whisperRec.releaseSession();
+        } catch (_e) {
+          /* ignore */
+        }
+        if (typeof onEngineFallback === "function") {
+          onEngineFallback({ from: "whisper", to: "webspeech", reason: fallbackReason, code, detail });
+        }
+        if (typeof onDiagChange === "function") {
+          onDiagChange({
+            ...ensureFallbackRec().getDiagState(),
+            engine: "webspeech",
+            fallbackFrom: "whisper",
+            lastErrorName: fallbackReason,
+            lastErrorStage: "whisper->webspeech",
+          });
+        }
+        return;
+      }
+      if (typeof onError === "function") onError(code, detail);
+    },
+  });
+
+  function activeEngine() {
+    return usingFallback ? ensureFallbackRec() : whisperRec;
+  }
+
+  return {
+    supported: true,
+    get engine() {
+      return usingFallback ? "webspeech" : "whisper";
+    },
+    isActive: () => activeEngine().isActive(),
+    hasLiveSession: () => (usingFallback ? false : whisperRec.hasLiveSession()),
+    warmAudioSession: () => (usingFallback ? false : whisperRec.warmAudioSession()),
+    getDiagState: () => {
+      const base = activeEngine().getDiagState();
+      return usingFallback
+        ? {
+            ...base,
+            engine: "webspeech",
+            fallbackFrom: "whisper",
+            lastErrorName: fallbackReason || base.lastErrorName || "",
+            lastErrorStage: "whisper->webspeech",
+          }
+        : base;
+    },
+    primeSession: () => (usingFallback ? ensureFallbackRec().primeSession() : whisperRec.primeSession()),
+    pauseSession: () => {
+      if (!usingFallback) whisperRec.pauseSession();
+    },
+    releaseSession: () => {
+      whisperRec.releaseSession();
+      if (fallbackRec) fallbackRec.abort();
+      // 다음 통화에서는 다시 멀티링궐 Whisper 우선으로 깨끗하게 복귀!
+      usingFallback = false;
+      fallbackReason = "";
+    },
+    start: (langOverride, opts) => {
+      if (usingFallback) {
+        const fbLang =
+          langOverride === "bilingual" || langOverride === "auto"
+            ? ((opts && opts.fallbackLang) || APP_CONFIG.stt.lang)
+            : langOverride;
+        return ensureFallbackRec().start(fbLang);
+      }
+      return whisperRec.start(langOverride, opts);
+    },
+    stop: () => activeEngine().stop(),
+    abort: () => activeEngine().abort(),
   };
 }
