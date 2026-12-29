@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=3.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=5.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -106,8 +106,8 @@
 
     <footer class="home-footer">
       <p class="privacy-note">
-        🔒 Âm thanh chỉ nhận diện trực tiếp, không ghi âm hay lưu trữ.<br />
-        음성은 실시간 인식만 하며 녹음·저장·전송하지 않습니다.
+        🔒 Âm thanh chỉ dùng để nhận diện trực tiếp rồi hủy ngay, không lưu file.<br />
+        음성은 실시간 인식 후 즉시 폐기되며 파일로 저장하지 않습니다.
       </p>
     </footer>
   </section>
@@ -156,6 +156,15 @@
     <div class="dialogue-pane">
       <div id="call-notice" class="call-notice hidden" role="status"></div>
 
+      <!-- 입문/초급1 전용 가이드 모드 배너 (초급2/중급에선 자동 숨김) -->
+      <div id="guided-bar" class="guided-bar hidden" role="region" aria-label="가이드 모드 진행">
+        <div class="guided-bar-left">
+          <span id="guided-step-badge" class="guided-step-badge">① 따라 말하기</span>
+          <span id="guided-counter" class="guided-counter">1 / 5</span>
+        </div>
+        <button id="btn-guided-next" type="button" class="guided-next-btn">다음 문장 ⏭️</button>
+      </div>
+
       <article id="teacher-speech-card" class="teacher-card" aria-live="polite">
         <div class="teacher-card-head">
           <span id="call-teacher-name" class="teacher-name">Cô Jiyeon · 지연 선생님</span>
@@ -173,7 +182,10 @@
         <div id="t-correction" class="t-correction hidden"></div>
       </article>
 
-      <!-- 초보용 시작 대답 힌트 (첫 턴에만 가볍게 표시) -->
+      <!-- 입문/초급1 가이드 모드: 따라 말하기 안내 / 단어 1개 퀴즈 보기 -->
+      <div id="guided-action-area" class="guided-action-area hidden" aria-live="polite"></div>
+
+      <!-- 초보용 시작 대답 힌트 (자유대화 첫 턴에만 가볍게 표시) -->
       <div id="starter-hints" class="starter-hints hidden"></div>
 
       <!-- 내가 말한 내용 실시간 에코 -->
@@ -219,8 +231,13 @@
           </svg>
         </button>
       </div>
-      <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
-      <p class="dock-privacy">🔒 Không ghi âm hay lưu giọng nói · 음성은 실시간 인식만 하며 저장하지 않습니다.</p>
+      <div class="mic-meta-row">
+        <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
+        <button id="btn-auto-listen" type="button" class="auto-listen-pill" aria-pressed="false" title="선생님이 말 끝나면 자동으로 다시 듣기">
+          🔄 자동듣기
+        </button>
+      </div>
+      <p class="dock-privacy">🔒 Chỉ nhận diện trực tiếp rồi hủy ngay, không lưu file · 음성은 실시간 인식 후 즉시 폐기되며 저장하지 않습니다.</p>
     </footer>
   </section>
 
@@ -273,6 +290,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=3.0.0"></script>
+  <script type="module" src="./src/main.js?v=5.0.0"></script>
 </body>
 </html>

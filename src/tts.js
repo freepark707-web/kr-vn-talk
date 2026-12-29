@@ -147,7 +147,7 @@ export function stopKoreanSpeech() {
   stopSpeech();
 }
 
-function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
+function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary) {
   return new Promise((resolve) => {
     if (!chunk || !isTtsSupported() || myToken !== speakToken) {
       resolve(false);
@@ -162,7 +162,12 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
       resolve(ok);
     };
     pendingDone = done;
-    const timer = setTimeout(() => done(false), APP_CONFIG.tts.utterTimeoutMs);
+    // iOS Safari가 간헐적으로 utter.onend를 누락해도 문장 길이에 맞춰 자연스럽게 종료->자동듣기 연결
+    const smartTimeoutMs = Math.min(
+      APP_CONFIG.tts.utterTimeoutMs,
+      Math.max(3000, Math.round(String(chunk).length * 240 + 1800))
+    );
+    const timer = setTimeout(() => done(true), smartTimeoutMs);
 
     try {
       if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
@@ -187,6 +192,11 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
       utter.rate = getTtsRate(slow, baseRate);
       utter.pitch = APP_CONFIG.tts.pitch;
       utter.volume = APP_CONFIG.tts.volume;
+      utter.onboundary = () => {
+        if (myToken === speakToken && typeof onBoundary === "function") {
+          onBoundary();
+        }
+      };
       utter.onend = () => done(true);
       utter.onerror = () => done(false);
     } catch (_e) {
@@ -219,7 +229,7 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken) {
 
 export async function speakText(
   text,
-  { lang = "ko-KR", slow = false, baseRate = null, onStart, onEnd } = {}
+  { lang = "ko-KR", slow = false, baseRate = null, onStart, onBoundary, onEnd } = {}
 ) {
   stopSpeech();
   const chunks = splitTtsChunks(text);
@@ -239,7 +249,7 @@ export async function speakText(
       ok = false;
       break;
     }
-    const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken);
+    const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary);
     if (!res) {
       ok = false;
       break;

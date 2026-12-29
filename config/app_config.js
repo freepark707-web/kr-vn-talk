@@ -6,6 +6,7 @@
 
 export const APP_CONFIG = {
   topicsUrl: "./data/topics.json",
+  guidedLessonsUrl: "./data/guided_lessons.json",
 
   // Cloudflare Workers 프록시 설정 (형님의 기존 배포 완료 Worker 자동 연결)
   proxy: {
@@ -131,12 +132,13 @@ export const APP_CONFIG = {
         id: "starter",
         labelKo: "입문",
         labelVi: "Nhập môn",
-        descKo: "왕초보 · 5~7단어 초단문, 기초단어만, 느린 발음",
-        descVi: "Sơ khai · Câu rất ngắn 5–7 từ, từ cơ bản, đọc chậm",
+        conversationMode: "guided",
+        descKo: "가이드 모드 · 쉬운 한 문장 따라 말하기 + 단어 1개 묻기 (느리게)",
+        descVi: "Chế độ hướng dẫn · 1 câu dễ + hỏi nghĩa 1 từ (đọc chậm, nhiều giải thích VN)",
         systemPromptRule:
-          "학습자는 한국어 입문(왕초보)입니다. 반드시 5~7단어 이내의 아주 짧은 초단문 1~2문장만 사용하세요. 가장 기초적인 필수 단어만 쓰고, 복잡한 조사·연결어미·긴 문장은 절대 쓰지 마세요.",
+          "학습자는 한국어 입문(왕초보)입니다. 가이드 모드입니다. 반드시 5~7단어 이내의 아주 짧은 초단문 1문장만 사용하고, 베트남어 설명을 넉넉하고 따뜻하게 덧붙이세요. 어려운 단어와 긴 문장은 절대 쓰지 마세요.",
         systemPromptRuleKoToVi:
-          "학습자는 베트남어 입문(왕초보)입니다. 반드시 5~7단어 이내의 아주 짧은 기초 베트남어 1~2문장만 사용하세요(Xin chào, Bạn khỏe không?, Ngon quá 등). 성조와 발음을 한국어로 아주 친절하고 짧게 짚어 주세요.",
+          "학습자는 베트남어 입문(왕초보)입니다. 가이드 모드입니다. 반드시 5~7단어 이내의 아주 짧은 기초 베트남어 1문장만 사용하고 한국어 설명을 넉넉히 덧붙이세요.",
         ttsRate: 0.80,
         showRoman: true,
         showVN: true,
@@ -145,12 +147,13 @@ export const APP_CONFIG = {
         id: "beginner1",
         labelKo: "초급1",
         labelVi: "Sơ cấp 1",
-        descKo: "기본 · 8~10단어 쉬운 표현, 발음표기·뜻 표시",
-        descVi: "Cơ bản · 8–10 từ dễ hiểu, có phiên âm & nghĩa",
+        conversationMode: "guided",
+        descKo: "가이드 모드 · 짧은 한 문장 + 문장 속 단어 1개 묻기 (VN 도움 넉넉)",
+        descVi: "Chế độ hướng dẫn · 1 câu ngắn + hỏi 1 từ trong câu (nhiều giải thích VN)",
         systemPromptRule:
-          "학습자는 초급1(TOPIK 1급) 수준입니다. 한 문장 8~10단어 내외로 '뭐예요?', '했어요?', '-고 싶어요' 같은 쉽고 친근한 기초 표현만 사용하세요. 어려운 한자어와 긴 복문은 피하고, 쉬운 질문 1개로 대화를 이어가세요.",
+          "학습자는 초급1(TOPIK 1급) 가이드 모드입니다. 한 번에 쉬운 1문장(5~8단어)과 단어 1개씩만 천천히 연습합니다. 어려운 말·긴 문장은 금지하고, 따뜻한 격려와 넉넉한 베트남어 뜻을 꼭 함께 주세요.",
         systemPromptRuleKoToVi:
-          "학습자는 베트남어 초급1 수준입니다. 한 문장 8~10단어 내외의 쉽고 실용적인 일상 베트남어(muốn, thích, ở đâu, bao nhiêu 등)를 사용하고, 쉬운 질문 1개로 대화를 이어가세요.",
+          "학습자는 베트남어 초급1 가이드 모드입니다. 한 번에 쉬운 1문장(5~8단어)과 단어 1개씩만 천천히 연습합니다. 어려운 말·긴 문장은 금지하고, 따뜻한 격려와 넉넉한 한국어 뜻을 함께 주세요.",
         ttsRate: 0.90,
         showRoman: true,
         showVN: true,
@@ -159,8 +162,9 @@ export const APP_CONFIG = {
         id: "beginner2",
         labelKo: "초급2",
         labelVi: "Sơ cấp 2",
-        descKo: "12단어 내외 다양한 일상 표현, 발음 표시 · 뜻 축소",
-        descVi: "Khoảng 12 từ đa dạng hơn, phiên âm · nghĩa gọn nhẹ",
+        conversationMode: "free",
+        descKo: "자유대화 · 12단어 내외 다양한 일상 표현, 발음 표시 · 뜻 축소",
+        descVi: "Hội thoại tự do · Khoảng 12 từ đa dạng hơn, phiên âm · nghĩa gọn nhẹ",
         systemPromptRule:
           "학습자는 초급2(TOPIK 2급) 수준입니다. 한 문장 12단어 내외로 이유(-아/어서), 조건(-(으)면), 경험(-(으)ㄴ 적이 있어요) 등 조금 더 다양한 일상 표현을 자연스럽게 사용하세요.",
         systemPromptRuleKoToVi:
@@ -173,8 +177,9 @@ export const APP_CONFIG = {
         id: "intermediate",
         labelKo: "중급",
         labelVi: "Trung cấp",
-        descKo: "자연스러운 일상 회화 · 발음표기 숨김 · 뜻 선택",
-        descVi: "Hội thoại đời thường tự nhiên, ẩn phiên âm · tùy chọn nghĩa",
+        conversationMode: "free",
+        descKo: "자유대화 · 자연스러운 일상 회화 · 발음표기 숨김 · 뜻 선택",
+        descVi: "Hội thoại tự do · Tự nhiên như đời thường, ẩn phiên âm · tùy chọn nghĩa",
         systemPromptRule:
           "학습자는 중급(TOPIK 3~4급) 수준입니다. 실제 한국인 성인이 편하게 수다 떨듯 자연스러운 문장 길이와 다양한 일상 어휘·관용·뉘앙스 표현을 사용하세요. 단, '하십니까/습니다' 같은 딱딱한 격식체는 쓰지 말고 반드시 친근하고 자연스러운 일상 해요체(-아요/어요, -네요, -거든요, -죠)로 말하세요.",
         systemPromptRuleKoToVi:
@@ -236,7 +241,7 @@ export const APP_CONFIG = {
     preferredVoicesVi: ["google", "an", "hanoi", "north", "linh"],
   },
 
-  // 브라우저 내장 무료 STT (녹음·저장 0%, iOS Safari + Galaxy Chrome/Samsung 동기 제스처 보장)
+  // 브라우저 내장 무료 STT (Android/PC 기존 유지) + iPhone 전용 MediaRecorder+VAD+Whisper STT(kr-vn-tutor 검증 패턴)
   stt: {
     lang: "ko-KR",
     maxAlternatives: 1,
@@ -245,6 +250,15 @@ export const APP_CONFIG = {
     finalCommitDelayMs: 650,
     silenceAutoStopMs: 2200,
     startWatchdogMs: 2200,
+    // kr-vn-tutor 번역 모드에서 아이폰 검증 완료된 0원 Cloudflare Groq Whisper Large v3 Turbo 엔드포인트
+    whisperUrl: "https://proud-brook-b962.freepark707.workers.dev/stt",
+    whisperTimeoutMs: 16000,
+    vadSilenceMs: 2200,
+    vadInitialWaitMs: 9500,
+    vadMaxMs: 28000,
+    autoListenDelayMs: 450,
+    autoListenStorageKey: "kr_vn_talk_auto_listen_v1",
+    iosAutoListenDefault: true,
   },
 
   // 하위 호환 기본 선생님 참조
@@ -303,6 +317,29 @@ export const APP_CONFIG = {
         hairMain: 0x221b18,
         hairAccent: 0x332722,
         skinTone: 0xebc2a2,
+      },
+    },
+    // 2D 토카보카식 얼굴·입 오버레이 립싱크 & 표정 설정 (타 아바타·꼬룡이 4형제 재사용 가능)
+    lipsync: {
+      enabled: true,
+      anchorWorldPos: { x: 0.0, y: 1.495, z: 0.105 },
+      referenceWidthM: 0.12,
+      scaleMultiplier: 1.0,
+      syllableHz: 6.4,
+      secondaryHz: 11.8,
+      pauseCycleHz: 1.4,
+      boundaryBoost: 0.9,
+      boundaryDecayPerSec: 6.2,
+      halfThreshold: 0.24,
+      wideThreshold: 0.6,
+      expressionDurationMs: 2800,
+      colors: {
+        lipStroke: "#7f3c36",
+        mouthFill: "#7b2d34",
+        tongueFill: "#eb7c86",
+        teethFill: "#fff9f5",
+        blushFill: "#f48c96",
+        browStroke: "#3b2c25",
       },
     },
   },

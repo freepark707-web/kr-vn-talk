@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { APP_CONFIG } from "../config/app_config.js";
+import { createFaceLipsyncOverlay } from "./lipsync_overlay.js?v=1.0.0";
 
 export function createTeacher3DController(containerEl) {
   const cfg = APP_CONFIG.teacher3d;
@@ -37,6 +38,12 @@ export function createTeacher3DController(containerEl) {
   const parentWorldInvQuats = {};
   const matsByName = {};
   let characterRoot = null;
+  let lipsyncOverlay = null;
+  let mouthAnchor = null;
+  let mouthRightAnchor = null;
+  let lastHeadRoll = 0;
+  const projCenter = new THREE.Vector3();
+  const projRight = new THREE.Vector3();
 
   // 보간용 현재 제스처 가중치 (부드러운 상태 전환)
   const weights = { talk: 0, listen: 0, think: 0 };
@@ -239,6 +246,25 @@ export function createTeacher3DController(containerEl) {
       applyDirectionOutfit(currentDirection);
       syncSize();
 
+      // ★ 2D 얼굴/입 오버레이 립싱크 마운트 (Head 본에 입 앵커 부착 → 끄덕임/기울임 100% 추적!)
+      const lsCfg = cfg.lipsync || {};
+      if (lsCfg.enabled !== false) {
+        lipsyncOverlay = createFaceLipsyncOverlay(containerEl, lsCfg);
+        const anchorPos = lsCfg.anchorWorldPos || { x: 0, y: 1.495, z: 0.105 };
+        const refW = Number(lsCfg.referenceWidthM) || 0.12;
+        const headParent = bones.Head || characterRoot;
+
+        mouthAnchor = new THREE.Object3D();
+        const worldPt = new THREE.Vector3(anchorPos.x, anchorPos.y, anchorPos.z);
+        mouthAnchor.position.copy(headParent.worldToLocal(worldPt.clone()));
+        headParent.add(mouthAnchor);
+
+        mouthRightAnchor = new THREE.Object3D();
+        const worldRightPt = new THREE.Vector3(anchorPos.x + refW, anchorPos.y, anchorPos.z);
+        mouthRightAnchor.position.copy(headParent.worldToLocal(worldRightPt));
+        headParent.add(mouthRightAnchor);
+      }
+
       if (typeof ResizeObserver !== "undefined") {
         resizeObserver = new ResizeObserver(() => syncSize());
         resizeObserver.observe(containerEl);
@@ -292,6 +318,7 @@ export function createTeacher3DController(containerEl) {
       wListen * 0.055 +
       wThink * 0.11 +
       wTalk * Math.sin(elapsed * 1.6) * 0.045;
+    lastHeadRoll = headRoll;
 
     applyBoneWorldDelta("Neck", headPitch * 0.4, headYaw * 0.35, headRoll * 0.35);
     applyBoneWorldDelta("Head", headPitch * 0.65, headYaw * 0.65, headRoll * 0.65);
@@ -343,6 +370,26 @@ export function createTeacher3DController(containerEl) {
     updatePose(dt);
     if (renderer && scene && camera) {
       renderer.render(scene, camera);
+      if (lipsyncOverlay && mouthAnchor && mouthRightAnchor && containerEl) {
+        mouthAnchor.getWorldPosition(projCenter);
+        mouthRightAnchor.getWorldPosition(projRight);
+        projCenter.project(camera);
+        projRight.project(camera);
+
+        const cw = containerEl.clientWidth || 390;
+        const ch = containerEl.clientHeight || 320;
+        const px = (projCenter.x * 0.5 + 0.5) * cw;
+        const py = (-projCenter.y * 0.5 + 0.5) * ch;
+        const rx = (projRight.x * 0.5 + 0.5) * cw;
+        const ry = (-projRight.y * 0.5 + 0.5) * ch;
+        const pixDist = Math.hypot(rx - px, ry - py);
+        // SVG width=120px 기준으로 얼굴 폭(referenceWidthM)에 딱 맞게 스케일링
+        const pixelScale = pixDist / 60;
+        const inFront = projCenter.z >= -1 && projCenter.z <= 1;
+
+        lipsyncOverlay.update(dt, { speaking: currentState === "speaking" });
+        lipsyncOverlay.updateScreenPosition(px, py, pixelScale, lastHeadRoll, inFront);
+      }
     }
   }
 
@@ -361,6 +408,7 @@ export function createTeacher3DController(containerEl) {
       cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (lipsyncOverlay) lipsyncOverlay.hide();
   }
 
   function setState(nextState) {
@@ -370,6 +418,18 @@ export function createTeacher3DController(containerEl) {
   function setDirection(dirId) {
     currentDirection = dirId || "vi_to_ko";
     if (loaded) applyDirectionOutfit(currentDirection);
+  }
+
+  function pulseSpeechBoundary() {
+    if (lipsyncOverlay) lipsyncOverlay.pulseBoundary();
+  }
+
+  function setExpression(name, durationMs) {
+    if (lipsyncOverlay) lipsyncOverlay.setExpression(name, durationMs);
+  }
+
+  function attachAudioElement(audioEl) {
+    return lipsyncOverlay ? lipsyncOverlay.attachAudioElement(audioEl) : false;
   }
 
   function getDebugInfo() {
@@ -385,6 +445,7 @@ export function createTeacher3DController(containerEl) {
         listen: Number(weights.listen.toFixed(2)),
         think: Number(weights.think.toFixed(2)),
       },
+      lipsync: lipsyncOverlay ? lipsyncOverlay.getDebugInfo() : null,
     };
   }
 
@@ -393,6 +454,9 @@ export function createTeacher3DController(containerEl) {
     stop,
     setState,
     setDirection,
+    pulseSpeechBoundary,
+    setExpression,
+    attachAudioElement,
     getDebugInfo,
   };
 }

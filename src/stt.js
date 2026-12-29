@@ -21,7 +21,26 @@ function getRecognitionCtor() {
 }
 
 export function isSttSupported() {
-  return Boolean(getRecognitionCtor());
+  return Boolean(getRecognitionCtor()) || isWhisperSttSupported();
+}
+
+export function isWhisperSttSupported() {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const url = String((APP_CONFIG.stt && APP_CONFIG.stt.whisperUrl) || "").trim();
+  return Boolean(
+    url &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function" &&
+      typeof window.MediaRecorder !== "undefined"
+  );
+}
+
+export function shouldUseWhisperStt() {
+  // ★ iPhone(Safari/Chrome/PWA 전체)은 kr-vn-tutor 번역 모드에서 검증된 MediaRecorder+VAD+Whisper 엔진 사용!
+  //   Android/PC는 기존 Web Speech API를 그대로 유지하되, 미지원 시에만 Whisper 폴백.
+  if (IS_IOS && isWhisperSttSupported()) return true;
+  if (!getRecognitionCtor() && isWhisperSttSupported()) return true;
+  return false;
 }
 
 export function isIosDevice() {
@@ -76,6 +95,420 @@ function detachRec(r) {
   }
 }
 
+// ==================== iOS 검증 엔진: MediaRecorder + Auto-Silence VAD + Cloudflare Whisper ====================
+// (kr-vn-tutor 번역 모드 검증 패턴 — 아이폰 Safari/Chrome/PWA 100% 작동 + 통화 중 스트림 재사용으로 버튼 반복 불필요)
+
+function pickRecorderMime() {
+  if (typeof window === "undefined" || typeof window.MediaRecorder === "undefined" || !window.MediaRecorder.isTypeSupported) {
+    return { mime: "", ext: "mp4" };
+  }
+  const candidates = [
+    { mime: "audio/mp4", ext: "mp4" },
+    { mime: "audio/webm;codecs=opus", ext: "webm" },
+    { mime: "audio/webm", ext: "webm" },
+    { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+  ];
+  for (const c of candidates) {
+    try {
+      if (window.MediaRecorder.isTypeSupported(c.mime)) return c;
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+  return { mime: "", ext: "mp4" };
+}
+
+function sanitizeWhisperTranscript(raw, expectedLang, speechDetected) {
+  const s = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const hallucinations = [
+    /^(mbc|sbs|kbs|ytn|jtbc)(\s*뉴스.*)?$/i,
+    /시청해\s*주셔서\s*감사합니다/i,
+    /구독과\s*좋아요/i,
+    /자막\s*(제공|제작|번역)/i,
+    /hãy\s+subscribe|ghiền\s+mì\s+gõ|đăng\s+ký\s+kênh|cảm\s+ơn\s+các\s+bạn\s+đã\s+(theo\s+dõi|xem)/i,
+    /thank\s+you\s+for\s+watching|thanks\s+for\s+watching|subtitles\s+by|amara\.org/i,
+  ];
+  if (hallucinations.some((re) => re.test(s))) return "";
+  if (
+    !speechDetected &&
+    /^(감사합니다\.?|고맙습니다\.?|안녕하세요\.?|cảm ơn\.?|xin chào\.?|thank you\.?)$/i.test(s)
+  ) {
+    return "";
+  }
+  if (/(\S{1,12})(\s+\1){4,}/i.test(s)) return "";
+  if (expectedLang === "ko" && !/[가-힣0-9A-Za-z]/.test(s)) return "";
+  if (expectedLang === "vi" && !/[A-Za-zÀ-ỹ0-9]/.test(s)) return "";
+  return s;
+}
+
+async function transcribeViaWhisperWorker(blob, ext, langShort) {
+  const url = String((APP_CONFIG.stt && APP_CONFIG.stt.whisperUrl) || "").trim();
+  const fd = new FormData();
+  fd.append("file", blob, `voice.${ext || "mp4"}`);
+  if (langShort === "ko" || langShort === "vi") {
+    fd.append("language", langShort);
+  }
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const tid = ctrl ? setTimeout(() => ctrl.abort(), APP_CONFIG.stt.whisperTimeoutMs || 16000) : null;
+  try {
+    const resp = await fetch(url, {
+      method: "POST",
+      body: fd,
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!resp.ok) throw new Error(`stt_http_${resp.status}`);
+    const data = await resp.json();
+    return String((data && data.text) || "").trim();
+  } finally {
+    if (tid) clearTimeout(tid);
+  }
+}
+
+function createWhisperRecognizer({
+  onConnecting,
+  onStart,
+  onSpeechDetected,
+  onInterim,
+  onResult,
+  onError,
+  onEnd,
+}) {
+  let persistentStream = null;
+  let mediaRec = null;
+  let audioCtx = null;
+  let vadTimer = null;
+  let active = false;
+  let transcribing = false;
+  let manualStopRequested = false;
+  let abortedByUser = false;
+  let sessionToken = 0;
+
+  function hasLiveStream() {
+    if (!persistentStream) return false;
+    const tracks = persistentStream.getAudioTracks ? persistentStream.getAudioTracks() : [];
+    return tracks.some((t) => t.readyState === "live");
+  }
+
+  function setTracksEnabled(enabled) {
+    if (!persistentStream) return;
+    try {
+      persistentStream.getAudioTracks().forEach((t) => {
+        if (t.readyState === "live") t.enabled = Boolean(enabled);
+      });
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+
+  function cleanupVad() {
+    if (vadTimer) {
+      clearInterval(vadTimer);
+      clearTimeout(vadTimer);
+      vadTimer = null;
+    }
+    if (audioCtx) {
+      try {
+        audioCtx.close();
+      } catch (_e) {
+        /* ignore */
+      }
+      audioCtx = null;
+    }
+  }
+
+  function pauseSession() {
+    // TTS 재생 중 스트림을 끊지 않고 트랙만 일시 음소거 -> TTS 끝난 뒤 버튼 안 눌러도 자동 듣기 재개!
+    setTracksEnabled(false);
+  }
+
+  function releaseSession() {
+    abort();
+    if (persistentStream) {
+      try {
+        persistentStream.getTracks().forEach((t) => t.stop());
+      } catch (_e) {
+        /* ignore */
+      }
+      persistentStream = null;
+    }
+  }
+
+  async function ensureStream() {
+    if (hasLiveStream()) {
+      setTracksEnabled(true);
+      return persistentStream;
+    }
+    if (persistentStream) {
+      try {
+        persistentStream.getTracks().forEach((t) => t.stop());
+      } catch (_e) {
+        /* ignore */
+      }
+      persistentStream = null;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    persistentStream = stream;
+    return stream;
+  }
+
+  async function primeSession() {
+    try {
+      await ensureStream();
+      setTracksEnabled(false);
+      return { ok: true, reason: "granted" };
+    } catch (err) {
+      return { ok: false, reason: (err && err.name) || "denied" };
+    }
+  }
+
+  function start(langOverride = null, opts = {}) {
+    if (active || transcribing) return;
+
+    const fromAuto = Boolean(opts && opts.fromAutoListen);
+    // 자동 듣기 재개 시 기존 라이브 스트림이 이미 끊겨 있다면(iOS 백그라운드 전환 등) 조용히 대기
+    if (fromAuto && !hasLiveStream()) {
+      return;
+    }
+
+    sessionToken += 1;
+    const myToken = sessionToken;
+    active = true;
+    manualStopRequested = false;
+    abortedByUser = false;
+
+    const langShort =
+      langOverride === "auto"
+        ? ""
+        : String(langOverride || APP_CONFIG.stt.lang || "ko-KR").toLowerCase().startsWith("vi")
+          ? "vi"
+          : "ko";
+
+    if (typeof onConnecting === "function") onConnecting();
+
+    ensureStream()
+      .then((stream) => {
+        if (myToken !== sessionToken || abortedByUser) {
+          setTracksEnabled(false);
+          return;
+        }
+        setTracksEnabled(true);
+
+        const chosen = pickRecorderMime();
+        const mrOpts = chosen.mime ? { mimeType: chosen.mime } : {};
+        let mr;
+        try {
+          mr = new window.MediaRecorder(stream, mrOpts);
+        } catch (_e) {
+          mr = new window.MediaRecorder(stream);
+        }
+        mediaRec = mr;
+
+        const chunks = [];
+        let speechDetected = false;
+        let notifiedSpeech = false;
+        let lastLoudAt = Date.now();
+        const startedAt = Date.now();
+        let peakRms = 0;
+
+        mr.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+
+        // Auto-Silence VAD (kr-vn-tutor 검증 파라미터: 말 끝난 뒤 2.2초 침묵 시 자동 종료·인식!)
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            const ctx = new AC();
+            if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+              ctx.resume().catch(() => {});
+            }
+            audioCtx = ctx;
+            const srcNode = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 1024;
+            srcNode.connect(analyser);
+            const buf = new Uint8Array(analyser.frequencyBinCount);
+            const noiseSamples = [];
+            let noiseFloor = 0.01;
+
+            const silenceMs = APP_CONFIG.stt.vadSilenceMs || 2200;
+            const initWaitMs = APP_CONFIG.stt.vadInitialWaitMs || 9500;
+            const maxMs = APP_CONFIG.stt.vadMaxMs || 28000;
+
+            vadTimer = setInterval(() => {
+              if (myToken !== sessionToken || !mediaRec || mediaRec.state !== "recording") return;
+              analyser.getByteTimeDomainData(buf);
+              let sumSq = 0;
+              for (let i = 0; i < buf.length; i += 1) {
+                const v = (buf[i] - 128) / 128;
+                sumSq += v * v;
+              }
+              const rms = Math.sqrt(sumSq / buf.length);
+              if (rms > peakRms) peakRms = rms;
+              const now = Date.now();
+              const elapsed = now - startedAt;
+
+              if (elapsed < 300) {
+                noiseSamples.push(rms);
+                if (noiseSamples.length) {
+                  noiseFloor = Math.min(
+                    0.022,
+                    (noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length) * 1.25
+                  );
+                }
+                return;
+              }
+
+              const thresh = Math.max(0.013, noiseFloor * 1.65);
+              if (rms > thresh) {
+                speechDetected = true;
+                lastLoudAt = now;
+                if (!notifiedSpeech) {
+                  notifiedSpeech = true;
+                  if (typeof onSpeechDetected === "function") onSpeechDetected();
+                }
+              }
+
+              if (
+                (speechDetected && now - lastLoudAt >= silenceMs && elapsed >= 1400) ||
+                (!speechDetected && elapsed >= initWaitMs) ||
+                elapsed >= maxMs
+              ) {
+                stop();
+              }
+            }, 80);
+          }
+        } catch (_e) {
+          vadTimer = setTimeout(() => stop(), APP_CONFIG.stt.listenTimeoutMs || 12000);
+        }
+
+        mr.onstop = async () => {
+          cleanupVad();
+          const wasManual = manualStopRequested;
+          const wasAborted = abortedByUser || myToken !== sessionToken;
+          mediaRec = null;
+          active = false;
+          manualStopRequested = false;
+          // 스트림은 끊지 않고 일시 음소거만 유지 (다음 턴 자동 재개용!)
+          setTracksEnabled(false);
+
+          if (wasAborted) {
+            if (typeof onEnd === "function") onEnd();
+            return;
+          }
+
+          const blob = new Blob(chunks, { type: mr.mimeType || chosen.mime || "audio/mp4" });
+          if (blob.size < 900 || (!speechDetected && !wasManual && peakRms < 0.01)) {
+            if (typeof onEnd === "function") onEnd();
+            // 자동 듣기 대기 중 아무 말도 없었으면 에러 팝업 대신 조용히 대기 상태로 복귀
+            if (!fromAuto && typeof onError === "function") {
+              onError("no-speech");
+            }
+            return;
+          }
+
+          transcribing = true;
+          if (typeof onInterim === "function") {
+            onInterim("⚡ 목소리 인식 중... · Đang nhận diện giọng nói...");
+          }
+          try {
+            const rawHeard = await transcribeViaWhisperWorker(blob, chosen.ext, langShort);
+            const heard = sanitizeWhisperTranscript(rawHeard, langShort, speechDetected || wasManual);
+            transcribing = false;
+            if (myToken !== sessionToken || abortedByUser) {
+              if (typeof onEnd === "function") onEnd();
+              return;
+            }
+            if (typeof onEnd === "function") onEnd();
+            if (heard && heard.length >= (APP_CONFIG.stt.minUtteranceChars || 1)) {
+              if (typeof onResult === "function") onResult(heard);
+            } else if (!fromAuto && typeof onError === "function") {
+              onError("no-speech");
+            }
+          } catch (_err) {
+            transcribing = false;
+            if (typeof onEnd === "function") onEnd();
+            if (typeof onError === "function") onError("network");
+          }
+        };
+
+        mr.start(250);
+        if (typeof onStart === "function") onStart();
+      })
+      .catch((err) => {
+        if (myToken !== sessionToken) return;
+        cleanupVad();
+        active = false;
+        mediaRec = null;
+        if (typeof onEnd === "function") onEnd();
+        const name = String((err && err.name) || "");
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          if (typeof onError === "function") onError("not-allowed");
+        } else if (name === "NotFoundError" || name === "NotReadableError") {
+          if (typeof onError === "function") onError("audio-capture");
+        } else {
+          if (typeof onError === "function") onError("start-failed");
+        }
+      });
+  }
+
+  function stop() {
+    if (!active) return;
+    manualStopRequested = true;
+    cleanupVad();
+    if (mediaRec && mediaRec.state === "recording") {
+      try {
+        mediaRec.stop();
+      } catch (_e) {
+        active = false;
+        mediaRec = null;
+        setTracksEnabled(false);
+        if (typeof onEnd === "function") onEnd();
+      }
+    } else {
+      active = false;
+      setTracksEnabled(false);
+      if (typeof onEnd === "function") onEnd();
+    }
+  }
+
+  function abort() {
+    sessionToken += 1;
+    abortedByUser = true;
+    manualStopRequested = false;
+    transcribing = false;
+    cleanupVad();
+    const cur = mediaRec;
+    mediaRec = null;
+    active = false;
+    if (cur) {
+      try {
+        cur.onstop = null;
+        if (cur.state === "recording") cur.stop();
+      } catch (_e) {
+        /* ignore */
+      }
+    }
+    setTracksEnabled(false);
+  }
+
+  return {
+    supported: true,
+    engine: "whisper",
+    isActive: () => active || transcribing,
+    hasLiveSession: hasLiveStream,
+    primeSession,
+    pauseSession,
+    releaseSession,
+    start,
+    stop,
+    abort,
+  };
+}
+
 export function createKoreanRecognizer({
   onConnecting,
   onStart,
@@ -85,11 +518,28 @@ export function createKoreanRecognizer({
   onError,
   onEnd,
 }) {
+  if (shouldUseWhisperStt()) {
+    return createWhisperRecognizer({
+      onConnecting,
+      onStart,
+      onSpeechDetected,
+      onInterim,
+      onResult,
+      onError,
+      onEnd,
+    });
+  }
+
   const Ctor = getRecognitionCtor();
   if (!Ctor) {
     return {
       supported: false,
+      engine: "none",
       isActive: () => false,
+      hasLiveSession: () => false,
+      primeSession: async () => ({ ok: false, reason: "unsupported" }),
+      pauseSession: () => {},
+      releaseSession: () => {},
       start: () => {
         if (typeof onError === "function") onError("unsupported");
       },
@@ -400,7 +850,12 @@ export function createKoreanRecognizer({
 
   return {
     supported: true,
+    engine: "webspeech",
     isActive: () => active,
+    hasLiveSession: () => false,
+    primeSession: requestMicPermissionOnly,
+    pauseSession: () => {},
+    releaseSession: abort,
     start,
     stop,
     abort,
