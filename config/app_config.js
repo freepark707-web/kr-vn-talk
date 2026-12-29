@@ -304,14 +304,14 @@ export const APP_CONFIG = {
   },
 
   // 3D 선생님 모드 설정 (기본 = "illust" 일러스트 · 3D 토글 선택 시에만 지연 로드)
-  // ★ 상업 안전 CC0 아바타 기본 탑재 (Quaternius — Ultimate Modular Women, CC0 1.0 Universal)
+  // ★ 테스트/비상업 전용 아바타 (Ready Player Me — CC BY-NC 4.0 · 상업 배포 전 CC0/자체 모델로 교체 필수!)
   // ★ 아바타 GLB 경로 / 조명·노출 / HDRI / 배경 보케 blur / 비세임·립싱크 / 표정 전부 config 노출
   teacher3d: {
     defaultMode: "illust",
-    modelUrl: "./assets/models/teacher_casual.glb",
-    avatarName: "Quaternius — Ultimate Modular Women (Casual)",
-    avatarLicense: "CC0 1.0 Universal (Public Domain · Commercial OK · No Credit Required)",
-    avatarSourceUrl: "https://quaternius.com/packs/ultimatemodularwomen.html",
+    modelUrl: "./assets/models/teacher_rpm.glb",
+    avatarName: "Ready Player Me — Brunette Teacher (테스트/비상업 전용)",
+    avatarLicense: "CC BY-NC 4.0 (테스트/비상업 전용 · 상업 배포 불가 — LICENSES.md 참고)",
+    avatarSourceUrl: "https://github.com/met4citizen/TalkingHead",
     targetHeight: 1.70,
     maxPixelRatio: 2,
     gestureBlendSpeed: 6.0,

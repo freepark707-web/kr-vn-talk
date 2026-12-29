@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=12.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=13.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -1368,7 +1368,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=12.0.0");
+      const mod = await import("./teacher_3d.js?v=13.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
