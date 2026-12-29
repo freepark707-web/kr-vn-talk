@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,7 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=15.0.0";
+} from "./tts.js?v=16.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -26,25 +26,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=15.0.0";
+} from "./stt.js?v=16.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=15.0.0";
-import { romanizeKorean } from "./romanize.js?v=15.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=15.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=15.0.0";
+} from "./llm.js?v=16.0.0";
+import { romanizeKorean } from "./romanize.js?v=16.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=16.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=16.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=15.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=15.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=15.0.0";
+} from "./memory.js?v=16.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=16.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=16.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1382,7 +1382,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=15.0.0");
+      const mod = await import("./teacher_3d.js?v=16.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1455,6 +1455,10 @@ function startCall(topic) {
 
   $("home-screen").classList.add("hidden");
   $("call-screen").classList.remove("hidden");
+  // ★ Zalo / Android WebView 등 인앱 배너는 통화 중 화면을 가리지 않도록 자동 숨김 (Whisper로 정상 통화!)
+  if ($("inapp-banner") && /zalo|; wv\)/i.test(navigator.userAgent || "")) {
+    $("inapp-banner").classList.add("hidden");
+  }
   $("call-topic-pill").textContent = `${topic.emoji} ${topic.category_ko}`;
   renderDirectionUi();
   updateProxyBadge();
@@ -1569,6 +1573,7 @@ function startCall(topic) {
       .primeSession()
       .catch(() => {})
       .finally(() => {
+        renderMicEnvDiag();
         const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
         if (stillInCall && wantAutoCam) {
           selfCam.start().catch(() => {});

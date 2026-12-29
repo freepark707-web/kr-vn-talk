@@ -13,8 +13,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
-import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
-import { createLipsyncDriver, createFaceLipsyncOverlay } from "./lipsync_overlay.js?v=15.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
+import { createLipsyncDriver, createFaceLipsyncOverlay } from "./lipsync_overlay.js?v=16.0.0";
 
 export function createTeacher3DController(containerEl) {
   const cfg = APP_CONFIG.teacher3d;

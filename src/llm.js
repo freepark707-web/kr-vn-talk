@@ -4,15 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
-import { romanizeKorean } from "./romanize.js?v=15.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=15.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=15.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
+import { romanizeKorean } from "./romanize.js?v=16.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=16.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=16.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=15.0.0";
+} from "./memory.js?v=16.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -264,36 +264,264 @@ function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = 
   };
 }
 
-function tryParseJsonReply(text, directionId = "vi_to_ko") {
+export function looksLikeRawJson(text) {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  if (/^```(?:json)?/i.test(s)) return true;
+  if (/^[\[{]/.test(s)) return true;
+  if (/"(coach|ko|vi|roman|vi_pron_ko|next_turn_expect|correction)"\s*:/.test(s)) return true;
+  return false;
+}
+
+function unescapeJsonFragment(val) {
+  return String(val || "")
+    .replace(/\\n/g, " ")
+    .replace(/\\r/g, " ")
+    .replace(/\\t/g, " ")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// ★ JSON 값 안에 이스케이프 안 된 겹따옴표(예: dùng "반가워요" nhé!)가 섞여 있을 때
+//   구조적 따옴표(: , } ])만 보존하고 내부 따옴표만 안전하게 \" 로 복구!
+function repairUnescapedJsonQuotes(jsonStr) {
+  const s = String(jsonStr || "");
+  let out = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === "\n") {
+        out += "\\n";
+        continue;
+      }
+      if (ch === "\r") {
+        continue;
+      }
+      if (ch === '"') {
+        // 다음 비공백 문자 탐색
+        let j = i + 1;
+        while (j < s.length && /\s/.test(s[j])) j += 1;
+        const nextCh = s[j] || "";
+
+        let isClosingQuote = false;
+        if (nextCh === ":" || nextCh === "}" || nextCh === "]" || nextCh === "") {
+          isClosingQuote = true;
+        } else if (nextCh === ",") {
+          // 쉼표 뒤에 또 다른 JSON 키("key":)나 닫는 괄호(}/])가 올 때만 진짜 닫는 따옴표!
+          // (예: `dùng "반가워요", nhé` 의 쉼표 뒤는 키가 아니므로 내부 따옴표로 안전하게 이스케이프!)
+          const afterComma = s.slice(j + 1);
+          if (/^\s*(?:"[a-zA-Z0-9_]+"\s*:|[}\]])/.test(afterComma)) {
+            isClosingQuote = true;
+          }
+        }
+
+        if (isClosingQuote) {
+          inString = false;
+          out += '"';
+        } else {
+          out += '\\"';
+        }
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+      }
+      out += ch;
+    }
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
+function extractKeyedFieldsFromBlock(block, allowedKeys) {
+  const s = String(block || "");
+  const keyPattern = new RegExp(`"(${allowedKeys.join("|")})"\\s*:\\s*`, "g");
+  const matches = [];
+  let m;
+  while ((m = keyPattern.exec(s)) !== null) {
+    matches.push({
+      key: m[1],
+      keyStart: m.index,
+      valStart: m.index + m[0].length,
+    });
+  }
+  if (!matches.length) return null;
+
+  const out = {};
+  for (let i = 0; i < matches.length; i += 1) {
+    const cur = matches[i];
+    const next = matches[i + 1];
+    let rawSlice = s.slice(cur.valStart, next ? next.keyStart : s.length).trim();
+    // 끝쪽 쉼표·닫는 중괄호 제거
+    rawSlice = rawSlice.replace(/,\s*$/, "").trim();
+    if (!next) {
+      rawSlice = rawSlice.replace(/}\s*$/, "").trim();
+    }
+
+    if (cur.key === "correction") {
+      if (/^null\b/i.test(rawSlice) || !rawSlice) {
+        out.correction = null;
+      } else if (rawSlice.startsWith("{")) {
+        const sub = extractKeyedFieldsFromBlock(rawSlice, ["original", "natural", "tip_vi", "tip_ko", "tip"]);
+        out.correction = sub || null;
+      }
+      continue;
+    }
+
+    if (/^null\b/i.test(rawSlice)) {
+      out[cur.key] = "";
+      continue;
+    }
+    // 문자열 필드는 반드시 따옴표(")로 시작해야 유효 추출 (깨진 중괄호/배열 쓰레기 차단!)
+    if (!rawSlice.startsWith('"')) {
+      continue;
+    }
+    rawSlice = rawSlice.slice(1);
+    rawSlice = rawSlice.replace(/"\s*,?\s*}?\s*$/, "");
+    out[cur.key] = unescapeJsonFragment(rawSlice);
+  }
+  return out;
+}
+
+export function buildSafeParseFallbackReply(directionId = "vi_to_ko") {
+  if (directionId === "ko_to_vi") {
+    const target = "Bạn nói lại một lần nữa nhé?";
+    return normalizeTeacherReply(
+      {
+        coach: "앗, 방금 선생님 대답이 살짝 꼬였어요! 😅 괜찮아요, 한 번만 다시 말씀해 주시겠어요?",
+        vi: target,
+        ko: "한 번만 다시 말해 주시겠어요?",
+        next_turn_expect: "target",
+        correction: null,
+      },
+      "ko_to_vi"
+    );
+  }
+  const target = "다시 한 번 편하게 말해 볼까요?";
+  return normalizeTeacherReply(
+    {
+      coach: "Ôi, vừa rồi câu trả lời của cô bị lỗi nhỏ một chút! 😅 Bạn thử nói lại một lần nữa nhé!",
+      ko: target,
+      vi: "Mình thử nói lại một lần nữa thật thoải mái nhé?",
+      roman: romanizeKorean(target),
+      next_turn_expect: "target",
+      correction: null,
+    },
+    "vi_to_ko"
+  );
+}
+
+function scrubJsonLeak(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  return looksLikeRawJson(s) ? "" : s;
+}
+
+export function tryParseJsonReply(text, directionId = "vi_to_ko") {
   const clean = String(text || "").trim();
   if (!clean) return null;
 
+  // 1) 마크다운 코드펜스(```json ... ```) 및 스마트 따옴표 정리
   const stripped = clean
+    .replace(/^\uFEFF/, "")
     .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
+    .replace(/\s*```\s*$/i, "")
+    .replace(/```(?:json)?/gi, "")
     .trim();
 
   const primaryField = directionId === "ko_to_vi" ? "vi" : "ko";
 
-  try {
-    const parsed = JSON.parse(stripped);
-    if (parsed && typeof parsed === "object" && (parsed[primaryField] || parsed.ko || parsed.vi)) {
-      return normalizeTeacherReply(parsed, directionId);
+  const acceptObj = (obj) => {
+    if (!obj || typeof obj !== "object") return null;
+    const hasMain = Boolean(
+      (obj[primaryField] && !looksLikeRawJson(obj[primaryField])) ||
+        (obj.ko && !looksLikeRawJson(obj.ko)) ||
+        (obj.vi && !looksLikeRawJson(obj.vi))
+    );
+    if (!hasMain) return null;
+    const normalized = normalizeTeacherReply(obj, directionId);
+    // 방어 검증: coach/target 어디에도 raw JSON이 남지 않았는지 최종 확인
+    if (looksLikeRawJson(normalized.target) || looksLikeRawJson(normalized.coach)) {
+      return null;
     }
-  } catch (_e) {
-    const start = stripped.indexOf("{");
-    const end = stripped.lastIndexOf("}");
-    if (start !== -1 && end > start) {
-      try {
-        const sliced = JSON.parse(stripped.slice(start, end + 1));
-        if (sliced && typeof sliced === "object" && (sliced[primaryField] || sliced.ko || sliced.vi)) {
-          return normalizeTeacherReply(sliced, directionId);
-        }
-      } catch (_e2) { /* ignore */ }
+    if (!normalized.target) return null;
+    return normalized;
+  };
+
+  // JSON 객체 구간 후보 추출
+  const start = stripped.indexOf("{");
+  const end = stripped.lastIndexOf("}");
+  const candidate =
+    start !== -1 && end > start
+      ? stripped.slice(start, end + 1)
+      : start !== -1
+        ? stripped.slice(start)
+        : stripped;
+
+  // Stage 1: 순수 엄격 JSON.parse
+  for (const raw of [stripped, candidate]) {
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      const ok = acceptObj(parsed);
+      if (ok) return ok;
+    } catch (_e) {
+      /* proceed to Stage 2 */
     }
   }
 
-  return normalizeTeacherReply({}, directionId, stripped);
+  // Stage 2: 값 내부 이스케이프 안 된 겹따옴표 자동 복구 후 JSON.parse
+  if (candidate.startsWith("{")) {
+    try {
+      const repaired = repairUnescapedJsonQuotes(candidate);
+      const parsed = JSON.parse(repaired);
+      const ok = acceptObj(parsed);
+      if (ok) return ok;
+    } catch (_e) {
+      /* proceed to Stage 3 */
+    }
+  }
+
+  // Stage 3: 스키마 키 경계 기반 견고 추출(중간 잘림/다중 따옴표 깨짐까지 복구!)
+  if (looksLikeRawJson(stripped) || candidate.includes(":")) {
+    const extracted = extractKeyedFieldsFromBlock(candidate, [
+      "coach",
+      "explanation",
+      "feedback",
+      "ko",
+      "vi",
+      "roman",
+      "vi_pron_ko",
+      "pron",
+      "next_turn_expect",
+      "correction",
+    ]);
+    const ok = acceptObj(extracted);
+    if (ok) return ok;
+    // ★ JSON처럼 보이는데 끝내 복구 불가면 raw JSON을 절대 노출하지 않고 null 반환 (재시도/안전 폴백 트리거!)
+    return null;
+  }
+
+  // JSON이 아닌 일반 평문 응답일 때만 안전하게 정규화
+  const safePlain = scrubJsonLeak(stripped);
+  if (!safePlain) return null;
+  return normalizeTeacherReply({}, directionId, safePlain);
 }
 
 function buildGuidedPromptBlock(guidedContext, directionId) {
@@ -677,71 +905,95 @@ export async function requestTeacherReply({
       topicHint,
     ].join("");
 
-    const requestBody = isNotebookChatWorker
-      ? {
-          sources_text: composedSystemPrompt,
-          history: trimmedHistory,
-          question: userMessage,
-        }
-      : {
-          direction: directionId,
-          topic: topic
-            ? {
-                id: topic.id,
-                category_ko: topic.category_ko,
-                category_vi: topic.category_vi,
-                contextKo: topic.contextKo,
-              }
-            : null,
-          level: level ? { id: level.id, labelKo: level.labelKo, labelVi: level.labelVi } : null,
-          systemPrompt: composedSystemPrompt,
-          maxTokens: APP_CONFIG.llm.maxTokens,
-          temperature: APP_CONFIG.llm.temperature,
-          history: trimmedHistory,
-          userMessage,
+    const buildBody = (extraSystemNote = "") => {
+      const promptWithNote = extraSystemNote ? `${composedSystemPrompt}\n${extraSystemNote}` : composedSystemPrompt;
+      return isNotebookChatWorker
+        ? {
+            sources_text: promptWithNote,
+            history: trimmedHistory,
+            question: userMessage,
+          }
+        : {
+            direction: directionId,
+            topic: topic
+              ? {
+                  id: topic.id,
+                  category_ko: topic.category_ko,
+                  category_vi: topic.category_vi,
+                  contextKo: topic.contextKo,
+                }
+              : null,
+            level: level ? { id: level.id, labelKo: level.labelKo, labelVi: level.labelVi } : null,
+            systemPrompt: promptWithNote,
+            maxTokens: APP_CONFIG.llm.maxTokens,
+            temperature: APP_CONFIG.llm.temperature,
+            history: trimmedHistory,
+            userMessage,
+          };
+    };
+
+    const callProxyOnce = async (extraSystemNote = "") => {
+      const bodyStr = JSON.stringify(buildBody(extraSystemNote));
+      let res;
+      try {
+        res = await fetch(proxyUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: bodyStr,
+        });
+      } catch (firstErr) {
+        // 모바일 4G/Wi-Fi 순간 끊김 시 1회 자동 재시도 (AbortError 제외)
+        if (firstErr && firstErr.name === "AbortError") throw firstErr;
+        await new Promise((r) => setTimeout(r, 450));
+        res = await fetch(proxyUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: bodyStr,
+        });
+      }
+      if (!res.ok) return { ok: false, error: `http_${res.status}` };
+      const data = await res.json();
+      const rawContent =
+        (data &&
+          (data.answer ||
+            data.content ||
+            (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
+        "";
+      const { cleanText, memPayload } = extractMemoryFromRaw(rawContent);
+      const parsed = tryParseJsonReply(cleanText, directionId);
+      return { ok: true, parsed, memPayload };
+    };
+
+    let attemptRes = await callProxyOnce("");
+    if (!attemptRes.ok) {
+      return { ok: false, mode: "proxy", error: attemptRes.error };
+    }
+
+    // ★ 파싱 실패(심각하게 깨진 JSON) 시 raw JSON 절대 노출 금지 -> 1회 자동 재요청!
+    if (!attemptRes.parsed || (!attemptRes.parsed.target && !attemptRes.parsed.coach)) {
+      const retryRes = await callProxyOnce(
+        "⚠️ [JSON 복구 재요청] 이전 응답의 JSON이 깨졌습니다. 마크다운 펜스 금지, 문자열 값 안에 겹따옴표(\") 절대 금지(대신 「단어」 사용), 순수 유효 JSON 한 객체만 출력하세요."
+      );
+      if (retryRes.ok && retryRes.parsed && (retryRes.parsed.target || retryRes.parsed.coach)) {
+        attemptRes = retryRes;
+      } else {
+        // ★ 재요청까지 실패해도 raw JSON은 0% 노출 — 깔끔한 선생님 폴백 문구 표시!
+        return {
+          ok: true,
+          mode: "proxy-parse-fallback",
+          reply: buildSafeParseFallbackReply(directionId),
+          memPayload: null,
         };
-
-    let res;
-    try {
-      res = await fetch(proxyUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify(requestBody),
-      });
-    } catch (firstErr) {
-      // 모바일 4G/Wi-Fi 순간 끊김 시 1회 자동 재시도 (AbortError 제외)
-      if (firstErr && firstErr.name === "AbortError") throw firstErr;
-      await new Promise((r) => setTimeout(r, 450));
-      res = await fetch(proxyUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify(requestBody),
-      });
+      }
     }
 
-    if (!res.ok) {
-      return { ok: false, mode: "proxy", error: `http_${res.status}` };
-    }
-
-    const data = await res.json();
-    const rawContent =
-      (data &&
-        (data.answer ||
-          data.content ||
-          (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
-      "";
-    const { cleanText, memPayload } = extractMemoryFromRaw(rawContent);
-    const parsed = tryParseJsonReply(cleanText, directionId);
-    if (!parsed || !parsed.target) {
-      return { ok: false, mode: "proxy", error: "empty_reply" };
-    }
     return {
       ok: true,
       mode: "proxy",
-      reply: parsed,
-      memPayload,
+      reply: attemptRes.parsed,
+      memPayload: attemptRes.memPayload,
     };
   } catch (err) {
     const isTimeout = err && err.name === "AbortError";

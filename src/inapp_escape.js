@@ -6,7 +6,7 @@
 // ★ 일반 Safari/Chrome/PC 브라우저: 아무 동작 안 함 (배너 숨김)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=15.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
 
 export function detectInAppBrowser(uaString) {
   const ua = String(
@@ -24,13 +24,17 @@ export function detectInAppBrowser(uaString) {
     return { app: "kakaotalk", label: "카카오톡", os: isIos ? "ios" : "android", canAutoRedirect: true };
   }
   if (/Zalo/i.test(ua)) {
-    return { app: "zalo", label: "Zalo", os: isIos ? "ios" : "android", canAutoRedirect: isAndroid };
+    // ★ Zalo(Android·iOS 모두): Cloud Whisper로 인앱 안에서 100% 정상 동작!
+    //   Android Zalo에서 intent:// 자동 리다이렉트를 날리면 ERR_UNKNOWN_URL_SCHEME으로 페이지가 깨지므로 절대 자동 점프 금지!
+    return { app: "zalo", label: "Zalo", os: isIos ? "ios" : "android", canAutoRedirect: false };
   }
   if (/Instagram|FBAN|FBAV|Line\/|NAVER\(inapp|DaumApps|Everytime|Band\/|Snapchat/i.test(ua)) {
     return { app: "inapp", label: "인앱 브라우저", os: isIos ? "ios" : "android", canAutoRedirect: isAndroid };
   }
   if (isAndroid && /; wv\)/i.test(ua)) {
-    return { app: "webview", label: "인앱 브라우저", os: "android", canAutoRedirect: true };
+    // ★ Android Zalo 등 일부 인앱 WebView는 UA에 'Zalo' 대신 '; wv)'만 표시됨!
+    //   intent:// 자동 점프 시 ERR_UNKNOWN_URL_SCHEME으로 페이지가 깨지므로 절대 자동 리다이렉트 금지!
+    return { app: "webview", label: "인앱 브라우저", os: "android", canAutoRedirect: false };
   }
   return null;
 }
@@ -96,10 +100,23 @@ export function initInAppEscape() {
   if (banner && titleEl && descEl) {
     const targetBrowser = info.os === "ios" ? "Safari" : "Chrome";
     const targetBrowserWithRo = info.os === "ios" ? "Safari로" : "Chrome으로";
-    titleEl.textContent = `${info.label} 안에서는 마이크가 제한돼요 · ${targetBrowserWithRo} 열기`;
-    descEl.textContent = externalUrl
-      ? `Mở bằng ${targetBrowser} để dùng micro mượt nhất · 아래 버튼으로 바로 열기`
-      : `Mở bằng Safari (nhấn ⋯ / Chia sẻ → Mở bằng Safari) · 공유(⋯) → Safari로 열기`;
+    if (info.app === "zalo" || (info.app === "webview" && info.os === "android")) {
+      // ★ Zalo(Android·iOS) 및 Android WebView 안에서 Cloud Whisper 음성 대화 정상 동작! intent:// 점프 없이 바로 사용 가능!
+      const menuGuide =
+        info.os === "ios"
+          ? "더 큰 화면이 필요하면 공유(⋯) → Safari로 열기 · Mở bằng Safari nếu muốn toàn màn hình"
+          : "더 큰 화면이 필요하면 우상단(⋮) → Chrome으로 열기 · Nhấn ⋮ → Mở bằng Chrome nếu muốn toàn màn hình";
+      titleEl.textContent =
+        info.app === "zalo"
+          ? "Zalo에서도 바로 음성 대화 가능해요 · Nói trực tiếp trên Zalo"
+          : "여기서 바로 음성 대화 가능해요 · Có thể nói trực tiếp tại đây";
+      descEl.textContent = menuGuide;
+    } else {
+      titleEl.textContent = `${info.label} 안에서는 마이크가 제한돼요 · ${targetBrowserWithRo} 열기`;
+      descEl.textContent = externalUrl
+        ? `Mở bằng ${targetBrowser} để dùng micro mượt nhất · 아래 버튼으로 바로 열기`
+        : `Mở bằng Safari (nhấn ⋯ / Chia sẻ → Mở bằng Safari) · 공유(⋯) → Safari로 열기`;
+    }
 
     if (openBtn) {
       if (externalUrl) {
