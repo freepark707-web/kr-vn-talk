@@ -169,15 +169,20 @@ function sanitizeWhisperTranscript(raw, expectedLang, speechDetected) {
   if (/(\S{1,12})(\s+\1){4,}/i.test(s)) return "";
   if (expectedLang === "ko" && !/[가-힣0-9A-Za-z]/.test(s)) return "";
   if (expectedLang === "vi" && !/[A-Za-zÀ-ỹ0-9]/.test(s)) return "";
+  if ((expectedLang === "bilingual" || !expectedLang) && !/[가-힣A-Za-zÀ-ỹđĐ0-9]/.test(s)) return "";
   return s;
 }
 
-async function transcribeViaWhisperWorker(blob, ext, langShort) {
+async function transcribeViaWhisperWorker(blob, ext, langShort, expectedHint = "") {
   const url = String((APP_CONFIG.stt && APP_CONFIG.stt.whisperUrl) || "").trim();
   const fd = new FormData();
   fd.append("file", blob, `voice.${ext || "mp4"}`);
+  // ★ 멀티링궐 모드("bilingual" / "auto" / "")에서는 language 고정 금지 -> Whisper가 한·베 자동 감지!
   if (langShort === "ko" || langShort === "vi") {
     fd.append("language", langShort);
+  }
+  if (expectedHint) {
+    fd.append("prompt", String(expectedHint).slice(0, 180));
   }
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const tid = ctrl ? setTimeout(() => ctrl.abort(), APP_CONFIG.stt.whisperTimeoutMs || 16000) : null;
@@ -534,11 +539,12 @@ function createWhisperRecognizer({
     abortedByUser = false;
 
     const langShort =
-      langOverride === "auto"
-        ? ""
+      langOverride === "auto" || langOverride === "bilingual"
+        ? "bilingual"
         : String(langOverride || APP_CONFIG.stt.lang || "ko-KR").toLowerCase().startsWith("vi")
           ? "vi"
           : "ko";
+    const expectedHint = String((opts && opts.expectedHint) || "").trim();
 
     if (typeof onConnecting === "function") onConnecting();
 
@@ -704,7 +710,7 @@ function createWhisperRecognizer({
             onInterim("⚡ 목소리 인식 중... · Đang nhận diện giọng nói...");
           }
           try {
-            const rawHeard = await transcribeViaWhisperWorker(blob, chosen.ext, langShort);
+            const rawHeard = await transcribeViaWhisperWorker(blob, chosen.ext, langShort, expectedHint);
             const heard = sanitizeWhisperTranscript(rawHeard, langShort, speechDetected || wasManual || !vadMeasuring);
             transcribing = false;
             if (myToken !== sessionToken || abortedByUser) {

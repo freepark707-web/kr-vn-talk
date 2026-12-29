@@ -265,3 +265,120 @@ export async function speakText(
 export async function speakKorean(text, opts = {}) {
   return speakText(text, { ...opts, lang: "ko-KR" });
 }
+
+// ============================================================================
+// 🌐 혼합 언어(베트남어 + 한국어) 분절 TTS — 구간별 언어·보이스 자동 전환
+// ★ 비세임/립싱크(onStart / onBoundary / onEnd)를 전체 구간에 걸쳐 끊김 없이 유지!
+// ============================================================================
+export function splitMixedLanguageSegments(text, { defaultLang = "vi-VN" } = {}) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+
+  const hasKo = /[가-힣]/.test(clean);
+  const hasVi = /[A-Za-zÀ-ỹđĐ]/.test(clean);
+  if (hasKo && !hasVi) return [{ lang: "ko-KR", text: clean }];
+  if (hasVi && !hasKo) return [{ lang: "vi-VN", text: clean }];
+  if (!hasKo && !hasVi) return [{ lang: defaultLang, text: clean }];
+
+  // 문자 스크립트 경계까지 분절 (예: '"làm ơn"을' -> '"làm ơn"' [vi-VN] + '을' [ko-KR])
+  const pieces =
+    clean.match(/[가-힣]+|[A-Za-zÀ-ỹđĐ]+|[^가-힣A-Za-zÀ-ỹđĐ]+/g) || [clean];
+  const segments = [];
+  let curLang = null;
+  let curBuf = "";
+
+  const flush = () => {
+    const trimmed = curBuf.trim();
+    if (trimmed) {
+      segments.push({ lang: curLang || defaultLang, text: trimmed });
+    }
+    curBuf = "";
+  };
+
+  for (const part of pieces) {
+    const isKo = /[가-힣]/.test(part);
+    const isVi = /[A-Za-zÀ-ỹđĐ]/.test(part);
+    if (!isKo && !isVi) {
+      // 공백·구두점·따옴표는 현재 구간에 자연스럽게 붙임
+      curBuf += part;
+      continue;
+    }
+    const nextLang = isKo ? "ko-KR" : "vi-VN";
+    if (curLang && nextLang !== curLang && curBuf.trim()) {
+      flush();
+    }
+    curLang = nextLang;
+    curBuf += part;
+  }
+  flush();
+  return segments;
+}
+
+export async function speakMixedSegments(
+  rawSegments,
+  { slow = false, baseRate = null, onStart, onSegmentStart, onBoundary, onEnd } = {}
+) {
+  stopSpeech();
+  const normalized = [];
+  (Array.isArray(rawSegments) ? rawSegments : []).forEach((seg) => {
+    if (!seg || !seg.text) return;
+    const baseLang = seg.lang || "ko-KR";
+    const subParts = splitMixedLanguageSegments(seg.text, { defaultLang: baseLang });
+    subParts.forEach((sp) => {
+      if (sp.text) {
+        normalized.push({
+          lang: sp.lang || baseLang,
+          text: sp.text,
+          role: seg.role || "target",
+        });
+      }
+    });
+  });
+
+  if (!normalized.length || !isTtsSupported()) {
+    if (typeof onEnd === "function") onEnd(false);
+    return { ok: false, fallbackVoice: false, spokenSegments: [] };
+  }
+
+  unlockSpeechSynthesis();
+  const myToken = speakToken;
+  let fallbackVoice = false;
+  const spokenSegments = [];
+  if (typeof onStart === "function") onStart();
+
+  let ok = true;
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (myToken !== speakToken) {
+      ok = false;
+      break;
+    }
+    const seg = normalized[i];
+    if (!hasVoiceForLang(seg.lang)) fallbackVoice = true;
+    const segSlow = Boolean(slow && seg.role !== "coach");
+    const segRate = seg.role === "coach" ? Math.max(0.92, Number(baseRate || APP_CONFIG.tts.normalRate)) : baseRate;
+    const chunks = splitTtsChunks(seg.text);
+
+    if (typeof onSegmentStart === "function") {
+      onSegmentStart(seg, i);
+    }
+    spokenSegments.push({ lang: seg.lang, role: seg.role, text: seg.text });
+
+    for (const chunk of chunks) {
+      if (myToken !== speakToken) {
+        ok = false;
+        break;
+      }
+      const res = await speakSingleChunk(chunk, seg.lang, segSlow, segRate, myToken, onBoundary);
+      if (!res) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) break;
+  }
+
+  if (myToken === speakToken && typeof onEnd === "function") {
+    onEnd(ok);
+  }
+  return { ok, fallbackVoice, spokenSegments };
+}

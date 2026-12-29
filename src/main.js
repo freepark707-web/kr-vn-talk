@@ -11,6 +11,7 @@ import {
   hasVoiceForLang,
   isTtsSupported,
   primeTtsInGesture,
+  speakMixedSegments,
   speakText,
   stopSpeech,
 } from "./tts.js";
@@ -75,6 +76,9 @@ const appState = {
   avatarMode: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.defaultMode) || "illust",
   preferredMainView: (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self",
   mainView: "teacher", // "self" (내 카메라 메인·선생님 PiP) | "teacher" (선생님 메인·내 PiP)
+  expectedTurnLang: "target", // "target" (따라하기/연습 턴) | "native" (질문/자유 턴)
+  webSpeechManualLang: null,  // Android/PC Web Speech 1-언어 제한 수동 전환용 ("target" | "native" | null)
+  lastSpokenSegments: [],
 };
 
 const FALLBACK_GUIDED_VI_TO_KO = [
@@ -180,14 +184,59 @@ function isGuidedQuizAnswerCorrect(spoken, item, dirId) {
   return candidates.some((c) => userNorm.includes(c) || c.includes(userNorm));
 }
 
-function getSttLangForCurrentTurn() {
+function getNativeLangBcp47(dirId = appState.directionId) {
+  return dirId === "ko_to_vi" ? "ko-KR" : "vi-VN";
+}
+
+function getSttStartSpec() {
   const dirCfg = getDirectionConfig();
-  // 가이드 모드 단어 퀴즈에서는 학습자가 모국어(VN/KO)로 답할 수 있으므로 Whisper 자동 언어감지 허용
-  if (isGuidedLevel() && appState.guidedPhase === "word_quiz") {
-    if (recognizer && recognizer.engine === "whisper") return "auto";
-    return appState.directionId === "ko_to_vi" ? "ko-KR" : "vi-VN";
+  const nativeBcp = getNativeLangBcp47();
+  const targetBcp = dirCfg.targetLang;
+  const latest = getLatestTeacherMessage();
+  const latestTarget = (latest && latest.target) || "";
+
+  // 기대 언어 힌트: 가이드 단어퀴즈나 자유질문 턴="native", 따라 말하기/연습 턴="target"
+  const turnExpect =
+    isGuidedLevel() && appState.guidedPhase === "word_quiz"
+      ? "native"
+      : appState.expectedTurnLang || "target";
+
+  // ★ iOS / Zalo (Whisper): 언어 고정 금지! 멀티링궐 자동감지("bilingual") + 턴별 기대 언어 힌트 전달!
+  if (recognizer && recognizer.engine === "whisper") {
+    const hint =
+      turnExpect === "target"
+        ? (appState.directionId === "ko_to_vi"
+            ? `Tiếng Việt hoặc tiếng Hàn. Câu luyện tập: ${latestTarget}`
+            : `한국어 또는 베트남어 대화. 연습 문장: ${latestTarget}`)
+        : (appState.directionId === "ko_to_vi"
+            ? "한국어 질문 또는 베트남어 대답"
+            : "Câu hỏi tiếng Việt hoặc câu trả lời tiếng Hàn");
+    return { lang: "bilingual", expectedHint: hint, turnExpect };
   }
-  return dirCfg.targetLang;
+
+  // ★ Android / PC (Web Speech — 한 번에 1언어 제한): 턴별 자동 전환 + 수동 1탭 전환 지원
+  const activeRole = appState.webSpeechManualLang || turnExpect;
+  return {
+    lang: activeRole === "native" ? nativeBcp : targetBcp,
+    expectedHint: "",
+    turnExpect: activeRole,
+  };
+}
+
+function getSttLangForCurrentTurn() {
+  return getSttStartSpec().lang;
+}
+
+function renderSttLangPill() {
+  const btn = $("btn-stt-lang");
+  if (!btn) return;
+  const isWebSpeech = Boolean(recognizer && recognizer.engine === "webspeech");
+  btn.classList.toggle("hidden", !isWebSpeech);
+  if (!isWebSpeech) return;
+  const spec = getSttStartSpec();
+  const isKo = spec.lang.toLowerCase().startsWith("ko");
+  btn.textContent = isKo ? "🌐 인식: 한국어 ⇄ VN" : "🌐 인식: Tiếng Việt ⇄ 한";
+  btn.title = "Android/PC Web Speech는 1턴에 1언어 인식 — 탭해서 질문(네이티브)/연습(타겟) 언어 전환";
 }
 
 function renderGuidedUi() {
@@ -882,10 +931,26 @@ function renderLatestTeacherCard(msg) {
   if (!card || !msg) return;
   const isKoToVi = appState.directionId === "ko_to_vi";
 
+  const coachEl = $("t-coach");
   const mainEl = $("t-ko");
   const pronEl = $("t-roman");
   const transEl = $("t-vi");
   const corrBox = $("t-correction");
+
+  const coachText = String(msg.coach || "").trim();
+  if (coachEl) {
+    if (coachText) {
+      const coachBadge = isKoToVi ? "💬 설명·피드백" : "💬 Giải thích";
+      coachEl.innerHTML = `<span class="t-coach-tag">${coachBadge}</span>${escapeHtml(coachText)}`;
+      coachEl.classList.remove("hidden");
+    } else {
+      coachEl.textContent = "";
+      coachEl.classList.add("hidden");
+    }
+  }
+  appState.expectedTurnLang = msg.nextTurnExpect || "target";
+  appState.webSpeechManualLang = null;
+  renderSttLangPill();
 
   const targetText = msg.target || (isKoToVi ? msg.vi : msg.ko) || "";
   const pronText =
@@ -978,11 +1043,13 @@ function renderHistoryModal() {
     const row = document.createElement("div");
     row.className = `hist-row ${m.role === "teacher" ? "is-teacher" : "is-user"}`;
     if (m.role === "teacher") {
+      const coachText = m.coach || "";
       const targetText = m.target || m.ko || m.vi || "";
       const pronText = m.pron || "";
       const transText = m.translation || "";
       row.innerHTML = `
         <div class="hist-who">${escapeHtml(dirCfg.teacher.displayName)}</div>
+        ${coachText ? `<div class="hist-vi" style="margin-bottom:4px;opacity:0.92;">💬 ${escapeHtml(coachText)}</div>` : ""}
         <div class="hist-ko">${escapeHtml(targetText)}</div>
         <div class="hist-rom">${escapeHtml(pronText)}</div>
         <div class="hist-vi">${escapeHtml(transText)}</div>
@@ -991,7 +1058,7 @@ function renderHistoryModal() {
           <button type="button" class="mini-audio-btn subtle" data-slow="1">🐢 천천히</button>
         </div>
       `;
-      row.querySelector('[data-slow="0"]').addEventListener("click", () => speakTeacherText(targetText, false));
+      row.querySelector('[data-slow="0"]').addEventListener("click", () => speakTeacherReply(m, false));
       row.querySelector('[data-slow="1"]').addEventListener("click", () => speakTeacherText(targetText, true));
     } else {
       row.innerHTML = `
@@ -1122,8 +1189,77 @@ function scheduleAutoListenIfReady() {
       return;
     }
     if (recognizer.isActive && recognizer.isActive()) return;
-    recognizer.start(getSttLangForCurrentTurn(), { fromAutoListen: true });
+    const spec = getSttStartSpec();
+    recognizer.start(spec.lang, { fromAutoListen: true, expectedHint: spec.expectedHint });
   }, delay);
+}
+
+async function speakTeacherReply(msg, slow = false, { autoArmAfter = false } = {}) {
+  if (!msg) return;
+  const dirCfg = getDirectionConfig();
+  const targetText = msg.target || (appState.directionId === "ko_to_vi" ? msg.vi : msg.ko) || "";
+  const coachText = String(msg.coach || "").trim();
+
+  // 🐢 천천히 버튼이거나 coach가 없을 때는 타겟 문장만 깔끔하게 재생
+  if (slow || !coachText) {
+    appState.lastSpokenSegments = targetText ? [{ lang: dirCfg.targetLang, role: "target", text: targetText }] : [];
+    await speakTeacherText(targetText, slow, { autoArmAfter });
+    return;
+  }
+
+  if (appState.pendingMicStartTimer) {
+    clearTimeout(appState.pendingMicStartTimer);
+    appState.pendingMicStartTimer = null;
+  }
+  if (!isTtsSupported()) {
+    showNotice(
+      "Trình duyệt không hỗ trợ đọc giọng nói.",
+      "이 브라우저는 음성 출력(TTS)을 지원하지 않습니다.",
+      "warn"
+    );
+    return;
+  }
+  if (recognizer && recognizer.isActive && recognizer.isActive()) {
+    recognizer.abort();
+  }
+  if (recognizer && typeof recognizer.pauseSession === "function") {
+    recognizer.pauseSession();
+  }
+
+  const segments =
+    Array.isArray(msg.speechSegments) && msg.speechSegments.length
+      ? msg.speechSegments
+      : [
+          { lang: getNativeLangBcp47(), text: coachText, role: "coach" },
+          { lang: dirCfg.targetLang, text: targetText, role: "target" },
+        ].filter((s) => s.text);
+
+  const result = await speakMixedSegments(segments, {
+    slow: false,
+    baseRate: getEffectiveTtsRate(),
+    onStart: () => setTeacherState("speaking"),
+    onBoundary: () => {
+      if (teacher3d && typeof teacher3d.pulseSpeechBoundary === "function") {
+        teacher3d.pulseSpeechBoundary();
+      }
+    },
+    onEnd: (completedOk) => {
+      appState.lastTtsEndAt = Date.now();
+      if (appState.teacherState === "speaking") setTeacherState("idle");
+      if (autoArmAfter && completedOk !== false) {
+        scheduleAutoListenIfReady();
+      }
+    },
+  });
+  appState.lastSpokenSegments = result.spokenSegments || segments;
+  if (result.fallbackVoice && !appState.voiceFallbackNotified) {
+    appState.voiceFallbackNotified = true;
+    showNotice(
+      `Không tìm thấy đủ giọng chuẩn (${dirCfg.targetLang}), đang dùng giọng mặc định.`,
+      `일부 언어 보이스가 없어 기기 기본 음성으로 재생합니다.`,
+      "info"
+    );
+  }
 }
 
 async function speakTeacherText(text, slow = false, { autoArmAfter = false } = {}) {
@@ -1232,7 +1368,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=6.0.0");
+      const mod = await import("./teacher_3d.js?v=7.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1480,7 +1616,11 @@ async function handleUserUtterance(spokenText) {
 
   if (inGuided) {
     const curItem = getActiveGuidedItem();
-    if (curItem) {
+    const looksLikeNativeQuestion = isKoToVi
+      ? /[가-힣]/.test(clean) && !/[A-Za-zÀ-ỹđĐ]{3,}/.test(clean) && (/\?|뭐|어떻게|뜻|알려|말해|표현/.test(clean))
+      : /[A-Za-zÀ-ỹđĐ]/.test(clean) && !/[가-힣]/.test(clean) && (/\?|thế nào|là gì|nói sao|cô ơi|tiếng hàn|giúp/i.test(clean));
+
+    if (curItem && !(appState.guidedPhase === "repeat" && looksLikeNativeQuestion)) {
       const w = curItem.word || {};
       const wTarget = isKoToVi ? w.vi : w.ko;
       const wPron = isKoToVi ? w.pron : w.roman;
@@ -1676,9 +1816,14 @@ async function handleUserUtterance(spokenText) {
 
   const teacherMsg = {
     role: "teacher",
+    coach: res.reply.coach || "",
+    coachLang: res.reply.coachLang || getNativeLangBcp47(),
+    targetLang: res.reply.targetLang || getDirectionConfig().targetLang,
     target: res.reply.target,
     pron: res.reply.pron,
     translation: res.reply.translation,
+    nextTurnExpect: res.reply.nextTurnExpect || "target",
+    speechSegments: res.reply.speechSegments || [],
     correction: res.reply.correction,
   };
   appState.messages.push(teacherMsg);
@@ -1689,7 +1834,7 @@ async function handleUserUtterance(spokenText) {
   setTeacherState("idle");
 
   if (APP_CONFIG.ui.autoSpeakReply) {
-    speakTeacherText(teacherMsg.target, false, { autoArmAfter: true });
+    speakTeacherReply(teacherMsg, false, { autoArmAfter: true });
   }
 }
 
@@ -1896,6 +2041,10 @@ function bindEvents() {
     guidedIndex: appState.guidedIndex,
     sttEngine: recognizer ? recognizer.engine : "none",
     sttDiag: recognizer && typeof recognizer.getDiagState === "function" ? recognizer.getDiagState() : null,
+    sttSpec: getSttStartSpec(),
+    expectedTurnLang: appState.expectedTurnLang,
+    lastSpokenSegments: appState.lastSpokenSegments,
+    avatarLicense: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.avatarLicense) || "",
     browserEnv: detectBrowserEnv(),
     autoListenEnabled: appState.autoListenEnabled,
     mainView: appState.mainView,
@@ -1975,8 +2124,22 @@ function bindEvents() {
 
   $("btn-listen").addEventListener("click", () => {
     const latest = getLatestTeacherMessage();
-    if (latest) speakTeacherText(latest.target, false);
+    if (latest) speakTeacherReply(latest, false);
   });
+
+  if ($("btn-stt-lang")) {
+    $("btn-stt-lang").addEventListener("click", () => {
+      const cur = appState.webSpeechManualLang || appState.expectedTurnLang || "target";
+      appState.webSpeechManualLang = cur === "target" ? "native" : "target";
+      renderSttLangPill();
+      const spec = getSttStartSpec();
+      showNotice(
+        `Đã chuyển ngôn ngữ nhận diện: ${spec.lang}`,
+        `음성인식 언어를 ${spec.lang === "ko-KR" ? "한국어" : "베트남어"}로 전환했어요 (Web Speech 1턴 1언어 지원)`,
+        "info"
+      );
+    });
+  }
 
   $("btn-slow").addEventListener("click", () => {
     const latest = getLatestTeacherMessage();
@@ -2058,8 +2221,9 @@ function bindEvents() {
 
     if (!recognizer || !recognizer.supported) return;
 
-    // ★ Android/PC: 동기 WebSpeech rec.start() 유지 | iPhone: MediaRecorder+VAD+Whisper 세션 획득/재사용 시작!
-    recognizer.start(getSttLangForCurrentTurn(), { fromUserGesture: true });
+    // ★ Android/PC: 동기 WebSpeech rec.start() 유지 | iPhone/Zalo: 멀티링궐 Whisper + 기대 언어 힌트!
+    const spec = getSttStartSpec();
+    recognizer.start(spec.lang, { fromUserGesture: true, expectedHint: spec.expectedHint });
   });
 
   $("btn-keyboard").addEventListener("click", () => {

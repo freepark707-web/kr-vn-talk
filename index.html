@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=10.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=11.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -208,6 +208,7 @@
               <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 <small>천천히</small></button>
             </div>
           </div>
+          <div id="t-coach" class="t-coach hidden"></div>
           <div id="t-ko" class="t-ko">안녕하세요!</div>
           <!-- 한→베 전용 6성조 단어별 분해 바 (단어 탭하면 발음 재생) -->
           <div id="t-tones" class="tone-strip hidden" aria-label="베트남어 6성조 분해"></div>
@@ -281,6 +282,9 @@
 
         <div class="mic-meta-row">
           <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
+          <button id="btn-stt-lang" type="button" class="auto-listen-pill hidden" title="Web Speech는 한 번에 1언어 인식 — 탭해서 질문(네이티브)/연습(타겟) 언어 전환">
+            🌐 한⇄베
+          </button>
           <button id="btn-auto-listen" type="button" class="auto-listen-pill" aria-pressed="false" title="선생님이 말 끝나면 자동으로 다시 듣기">
             🔄 자동듣기
           </button>
@@ -340,6 +344,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=10.0.0"></script>
+  <script type="module" src="./src/main.js?v=11.0.0"></script>
 </body>
 </html>

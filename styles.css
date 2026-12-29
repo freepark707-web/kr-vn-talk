@@ -2786,6 +2786,27 @@ body {
   border-color: rgba(255, 179, 102, 0.65);
 }
 
+/* 이중언어 선생님 네이티브 설명·피드백 영역 */
+.t-coach {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: rgba(242, 250, 245, 0.94);
+  background: rgba(46, 138, 96, 0.22);
+  border-left: 3px solid #63d89f;
+  border-radius: 8px;
+  padding: 6px 9px;
+  margin-bottom: 8px;
+}
+
+.t-coach-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  color: #a9f3ce;
+  margin-right: 5px;
+  letter-spacing: 0.01em;
+}
+
 @media (max-width: 360px) {
   .video-stage[data-main-view="self"] .teacher-view-slot {
     width: 96px;
