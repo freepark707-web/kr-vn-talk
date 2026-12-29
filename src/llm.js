@@ -4,14 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=12.0.0";
-import { romanizeKorean } from "./romanize.js?v=12.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=12.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=14.0.0";
+import { romanizeKorean } from "./romanize.js?v=14.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=14.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=14.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=12.0.0";
+} from "./memory.js?v=14.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -34,17 +35,23 @@ export function saveProxyUrl(url) {
   } catch (_e) { /* ignore */ }
 }
 
-function normalizeCorrection(rawCorr) {
+function normalizeCorrection(rawCorr, directionId = "vi_to_ko") {
   if (!rawCorr) return null;
+  const fixKo = (s) => fixKoreanParticles(stripMemoryTags(s || ""));
   if (typeof rawCorr === "object") {
     const orig = stripMemoryTags(rawCorr.original || "");
-    const nat = stripMemoryTags(rawCorr.natural || "");
-    const tip = stripMemoryTags(rawCorr.tip_ko || rawCorr.tip_vi || rawCorr.tip || "");
+    const rawNat = stripMemoryTags(rawCorr.natural || "");
+    const nat = directionId === "vi_to_ko" ? fixKoreanParticles(rawNat) : rawNat;
+    const tipVi = stripMemoryTags(rawCorr.tip_vi || "");
+    const tipKo = fixKo(rawCorr.tip_ko || "");
+    const rawTip = stripMemoryTags(rawCorr.tip_ko || rawCorr.tip_vi || rawCorr.tip || "");
+    const tip = directionId === "ko_to_vi" ? fixKoreanParticles(rawTip) : rawTip;
     if (nat || tip) {
-      return { original: orig, natural: nat, tip, tip_vi: stripMemoryTags(rawCorr.tip_vi || ""), tip_ko: stripMemoryTags(rawCorr.tip_ko || "") };
+      return { original: orig, natural: nat, tip, tip_vi: tipVi, tip_ko: tipKo };
     }
   } else if (typeof rawCorr === "string" && stripMemoryTags(rawCorr)) {
-    const s = stripMemoryTags(rawCorr);
+    const rawS = stripMemoryTags(rawCorr);
+    const s = directionId === "vi_to_ko" ? fixKoreanParticles(rawS) : rawS;
     return { original: "", natural: s, tip: "", tip_vi: "", tip_ko: "" };
   }
   return null;
@@ -71,7 +78,7 @@ function buildSpeechSegments({ coach, coachLang, target, targetLang }) {
 
 function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = "") {
   const isKoToVi = directionId === "ko_to_vi";
-  const correction = normalizeCorrection(rawObj && rawObj.correction);
+  const correction = normalizeCorrection(rawObj && rawObj.correction, directionId);
   const rawCoach = stripMemoryTags((rawObj && (rawObj.coach || rawObj.explanation || rawObj.feedback)) || "");
   const nextTurnExpect =
     rawObj && (rawObj.next_turn_expect === "native" || rawObj.next_turn_expect === "target")
@@ -80,14 +87,15 @@ function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = 
 
   if (isKoToVi) {
     const target = stripMemoryTags((rawObj && rawObj.vi) || fallbackText || "");
-    const translation = stripMemoryTags((rawObj && rawObj.ko) || "");
+    // ★ 한국어 뜻/코칭에도 받침 조사 규칙 후처리 검증 적용 ("기분는" -> "기분은")
+    const translation = fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || ""));
     const rawPron = stripMemoryTags((rawObj && (rawObj.vi_pron_ko || rawObj.pron)) || "");
     // ★ kr-vn-tutor 북부 하노이 음차 엔진 우선 사용(라틴 문자 섞임/오표기 방지 + 6성조 칩과 100% 일관성 유지)
     const hanoiPron = viPhraseToHanoiHangul(target);
     const hasLatin = /[A-Za-zÀ-ỹđĐ]/.test(rawPron);
     const isPlaceholder = !rawPron || hasLatin || /하노이\s*북부\s*기준|한글\s*음차/i.test(rawPron);
     const pron = hanoiPron || (isPlaceholder ? "" : rawPron);
-    const coach = rawCoach || "";
+    const coach = fixKoreanParticles(rawCoach || "");
     const speechSegments = buildSpeechSegments({
       coach,
       coachLang: "ko-KR",
@@ -112,7 +120,8 @@ function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = 
   }
 
   // vi_to_ko (지연 선생님: 설명=베트남어, 연습=한국어)
-  const target = stripMemoryTags((rawObj && rawObj.ko) || fallbackText || "");
+  // ★ 생성 후 한국어 조사(은/는·이/가·을/를·와/과) 받침 규칙 1단 후처리 검증!
+  const target = fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || fallbackText || ""));
   const translation = stripMemoryTags((rawObj && rawObj.vi) || "");
   const rawRoman = stripMemoryTags((rawObj && rawObj.roman) || "");
   const isPlaceholder = !rawRoman || /eum-jeol-da-ni|lo-ma-ja|로마자|음절/i.test(rawRoman);
@@ -177,45 +186,46 @@ function tryParseJsonReply(text, directionId = "vi_to_ko") {
 function buildGuidedPromptBlock(guidedContext, directionId) {
   if (!guidedContext) return "";
   const isKoToVi = directionId === "ko_to_vi";
+  const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
   if (guidedContext.phase === "after_repeat") {
     if (isKoToVi) {
       return [
-        "\n[가이드 모드 — 입문/초급1 (매우 쉽게!)]",
-        `방금 학습자가 쉬운 문장 "${guidedContext.sentence}"(${guidedContext.meaning})를 따라 말하거나 대답했습니다.`,
+        "\n[자연스러운 입문/초급1 대화 가이드 — 퀴즈 기계 금지!]",
+        `방금 학습자가 "${guidedContext.sentence}"(${guidedContext.meaning})라고 말해 보았습니다.`,
         "규칙:",
-        "1. 먼저 한국어 느낌의 따뜻한 짧은 칭찬/격려 1문장만 베트남어로 아주 쉽게 말하세요 (어려운 단어 금지).",
-        `2. 바로 이어서 방금 문장 속 단어 "${guidedContext.wordTarget}"(${guidedContext.wordPron})의 뜻을 아주 간단히 물어보세요 (예: Từ '${guidedContext.wordTarget}' nghĩa là gì nhỉ?).`,
-        `3. ko 필드에는 한국어 뜻을 아주 친절하고 넉넉하게 써 주세요 ("잘했어요! 방금 문장에서 '${guidedContext.wordTarget}'는 무슨 뜻일까요?").`,
-        "4. 전체 응답은 아주 짧고 천천히, 초급 눈높이로 유지하세요.",
+        "1. 딱딱한 시험관처럼 '정답 맞혀 보세요' 하지 마세요! 방금 문장의 내용에 진짜 궁금해하며 따뜻하게 공감·칭찬(한국어 coach)하세요.",
+        `2. 대화 속에서 자연스럽게 방금 나온 핵심 표현 '${guidedContext.wordTarget}'(${guidedContext.wordPron})를 짚어 주며, 어떤 느낌·뜻으로 쓰였는지 편하게 물어보세요 (예: "와, 발음이 한결 부드러워졌어요! 방금 쓰신 ${wordWithTopic} 어떤 뜻일 것 같으세요? 편하게 짐작해 보셔도 돼요.").`,
+        `3. vi 필드에는 아주 짧은 공감/격려 1마디와 핵심 단어 "${guidedContext.wordTarget}"만 자연스럽게 담아 주세요.`,
+        "4. 한국어 조사(은/는·이/가·을/를)와 베트남어 성조를 100% 정확히 지키고, next_turn_expect는 \"native\"로 설정하세요.",
       ].join("\n");
     }
     return [
-      "\n[가이드 모드 — 입문/초급1 (매우 쉽게!)]",
-      `방금 학습자가 쉬운 문장 "${guidedContext.sentence}"(${guidedContext.meaning})를 따라 말하거나 대답했습니다.`,
+      "\n[자연스러운 입문/초급1 대화 가이드 — 퀴즈 기계 금지!]",
+      `방금 학습자가 한국어 문장 "${guidedContext.sentence}"(${guidedContext.meaning})를 따라 말해 보았습니다.`,
       "규칙:",
-      "1. 먼저 아주 부드럽고 따뜻한 격려 1마디만 짧은 해요체로 하세요 (어려운 단어·긴 문장 절대 금지, 틀려도 부드럽게 응원!).",
-      `2. 바로 이어서 방금 문장 속 단어 "${guidedContext.wordTarget}"의 뜻을 아주 쉽게 물어보세요 (예: "아주 잘했어요! '${guidedContext.wordTarget}'는 무슨 뜻이에요?").`,
-      `3. vi 필드에는 베트남어 설명을 넉넉하고 따뜻하게 써 주세요 (예: "Bạn nói tốt lắm! Trong câu vừa rồi, từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' nghĩa là gì nhỉ?").`,
-      "4. 절대 다른 새 주제나 긴 질문을 덧붙이지 마세요. 한 번에 단어 하나만 물어보세요.",
+      "1. 딱딱한 객관식 퀴즈 기계처럼 말하지 마세요! 먼저 coach(베트남어)에서 방금 말한 내용에 진심으로 공감하고 따뜻하게 칭찬해 주세요.",
+      `2. 이어서 coach(베트남어)에서 대화 흐름 그대로 방금 문장 속 표현 '${guidedContext.wordTarget}'(${guidedContext.wordPron})에 호기심을 담아 뜻을 자연스럽게 물어보세요 (예: "Nghe bạn nói dễ thương quá! Trong câu vừa rồi có từ '${guidedContext.wordTarget}' hay lắm, bạn thử đoán xem nghĩa là gì nhé?").`,
+      `3. ko 필드에는 조사·문법이 100% 정확한 따뜻한 한국어 한 마디만 적으세요 (예: "정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?"). 절대 받침 조사를 틀리지 마세요!`,
+      '4. next_turn_expect는 "native"로 설정하세요.',
     ].join("\n");
   }
   if (guidedContext.phase === "after_word_quiz") {
     const okHint = guidedContext.isCorrect
-      ? "학습자가 뜻을 잘 맞혔습니다! 기쁘게 칭찬해 주세요."
-      : `학습자가 조금 헷갈려했습니다. 부드럽게 '${guidedContext.wordTarget}' = '${guidedContext.wordMeaning}' 뜻이라고 알려주고 격려해 주세요.`;
+      ? `학습자가 '${guidedContext.wordTarget}'의 뜻('${guidedContext.wordMeaning}')을 잘 이해했습니다! 진심으로 반갑게 호응해 주세요.`
+      : `학습자가 조금 헷갈려했습니다. 전혀 시험 분위기 내지 말고 따뜻하게 '${guidedContext.wordTarget}' = '${guidedContext.wordMeaning}' 뜻을 일상 예감으로 부드럽게 알려주세요.`;
     if (isKoToVi) {
       return [
-        "\n[가이드 모드 — 단어 퀴즈 피드백 + 다음 1문장 제시]",
+        "\n[자연스러운 입문/초급1 대화 이어가기]",
         okHint,
-        `규칙: 짧은 격려 1마디 뒤, 바로 다음 쉬운 1문장 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 제시하고 따라 말해 보라고 안내하세요.`,
-        "ko 필드에는 넉넉한 한국어 칭찬 + 다음 문장 뜻을 꼭 적으세요.",
+        `규칙: 한국어(coach)로 따뜻하게 공감·설명한 뒤, 대화 맥락에 이어서 다음 표현 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 자연스럽게 건네며 같이 말해 보자고 권하세요.`,
+        "한국어 조사(은/는·이/가·을/를) 100% 정확히, vi 필드에는 다음 하노이 베트남어 문장만 깔끔히 적으세요.",
       ].join("\n");
     }
     return [
-      "\n[가이드 모드 — 단어 퀴즈 피드백 + 다음 1문장 제시]",
+      "\n[자연스러운 입문/초급1 대화 이어가기]",
       okHint,
-      `규칙: 아주 짧은 격려 1마디 뒤, 바로 다음 쉬운 1문장 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 제시하고 천천히 따라 말해 보라고 하세요.`,
-      "어려운 말·긴 문장 금지. vi 필드에는 넉넉한 베트남어 격려 + 다음 문장 뜻을 꼭 적으세요.",
+      `규칙: 베트남어(coach)로 따뜻하게 공감·설명한 뒤, 대화 흐름을 자연스럽게 이어서 다음 쉬운 한국어 문장 "${guidedContext.nextSentence}"(뜻: ${guidedContext.nextMeaning})를 건네며 천천히 말해 보자고 권하세요.`,
+      "어려운 말·기계적 퀴즈 톤 금지! ko 필드에는 한국어 조사·문법이 100% 정확한 문장만 적으세요.",
     ].join("\n");
   }
   return "";
@@ -224,42 +234,49 @@ function buildGuidedPromptBlock(guidedContext, directionId) {
 function buildLocalDemoReply(topic, userText, directionId = "vi_to_ko", guidedContext = null) {
   if (guidedContext) {
     const isKoToVi = directionId === "ko_to_vi";
+    const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
     if (guidedContext.phase === "after_repeat") {
       if (isKoToVi) {
         return normalizeTeacherReply({
-          vi: `Giỏi lắm! Từ "${guidedContext.wordTarget}" nghĩa là gì nhỉ?`,
-          ko: `아주 잘했어요! 👏 방금 문장에서 '${guidedContext.wordTarget}'(${guidedContext.wordPron})는 무슨 뜻이에요?`,
+          coach: `와, 정말 자연스럽게 잘 따라 하셨어요! 👏 방금 문장에 나온 ${wordWithTopic}(${guidedContext.wordPron}) 일상에서 참 자주 쓰이는데, 어떤 뜻일 것 같으세요?`,
+          vi: `Hay quá! "${guidedContext.wordTarget}" nghe rất tự nhiên nhé.`,
+          ko: `정말 좋아요! 방금 나온 ${wordWithTopic} 어떤 뜻일까요?`,
+          next_turn_expect: "native",
           correction: null,
         }, "ko_to_vi");
       }
+      const koLine = `정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?`;
       return normalizeTeacherReply({
-        ko: `아주 잘했어요! '${guidedContext.wordTarget}'는 무슨 뜻이에요?`,
-        vi: `Bạn nói tốt lắm! 👏 Trong câu vừa rồi, từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' nghĩa là gì nhỉ?`,
-        roman: romanizeKorean(`아주 잘했어요! '${guidedContext.wordTarget}'는 무슨 뜻이에요?`),
+        coach: `Nghe bạn nói tự nhiên quá! 👏 Trong câu vừa rồi có từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' dùng rất nhiều hằng ngày, bạn thử đoán xem nghĩa là gì nhé?`,
+        ko: koLine,
+        vi: `Bạn nói tốt lắm! Trong câu vừa rồi, từ '${guidedContext.wordTarget}' có nghĩa là gì nhỉ?`,
+        roman: romanizeKorean(koLine),
+        next_turn_expect: "native",
         correction: null,
       }, "vi_to_ko");
     }
     if (guidedContext.phase === "after_word_quiz") {
       if (isKoToVi) {
-        const praise = guidedContext.isCorrect
-          ? `Đúng rồi! '${guidedContext.wordTarget}' là ${guidedContext.wordMeaning}.`
-          : `Không sao! '${guidedContext.wordTarget}' nghĩa là ${guidedContext.wordMeaning}.`;
+        const coachLead = guidedContext.isCorrect
+          ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
+          : `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이제 이어서 이 표현도 편하게 따라 해 볼까요?`;
         return normalizeTeacherReply({
-          vi: `${praise} Bây giờ đọc theo cô nhé: ${guidedContext.nextSentence}`,
-          ko: `${guidedContext.isCorrect ? "정답이에요! 👏" : "괜찮아요! 😊"} '${guidedContext.wordTarget}'는 '${guidedContext.wordMeaning}'예요. 다음 문장 따라 말해 봐요: ${guidedContext.nextMeaning}`,
+          coach: coachLead,
+          vi: guidedContext.nextSentence,
+          ko: guidedContext.nextMeaning,
+          next_turn_expect: "target",
           correction: null,
         }, "ko_to_vi");
       }
-      const koLead = guidedContext.isCorrect
-        ? `맞아요! 잘했어요! 다음 문장: ${guidedContext.nextSentence}`
-        : `괜찮아요! '${guidedContext.wordTarget}'는 ${guidedContext.wordMeaning}예요. 다음 문장: ${guidedContext.nextSentence}`;
-      const viLead = guidedContext.isCorrect
-        ? `Đúng rồi, giỏi lắm! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}". Câu tiếp theo: ${guidedContext.nextMeaning}`
-        : `Không sao đâu! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}". Mình sang câu tiếp theo nhé: ${guidedContext.nextMeaning}`;
+      const coachLead = guidedContext.isCorrect
+        ? `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`
+        : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Bây giờ mình thử nói tiếp câu này xem sao!`;
       return normalizeTeacherReply({
-        ko: koLead,
-        vi: viLead,
-        roman: romanizeKorean(koLead),
+        coach: coachLead,
+        ko: guidedContext.nextSentence,
+        vi: guidedContext.nextMeaning,
+        roman: romanizeKorean(guidedContext.nextSentence),
+        next_turn_expect: "target",
         correction: null,
       }, "vi_to_ko");
     }

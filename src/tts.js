@@ -4,7 +4,7 @@
 //   (아이폰 Safari에서 검증된 unlockSpeechSynthesis + 동기 speak() + 40ms Android 딜레이)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=12.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=14.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&

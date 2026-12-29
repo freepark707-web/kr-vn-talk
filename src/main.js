@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=13.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=14.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,7 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=12.0.0";
+} from "./tts.js?v=14.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -25,19 +25,20 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=12.0.0";
-import { getActiveProxyUrl, requestTeacherReply, saveProxyUrl } from "./llm.js?v=12.0.0";
-import { romanizeKorean } from "./romanize.js?v=12.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=12.0.0";
+} from "./stt.js?v=14.0.0";
+import { getActiveProxyUrl, requestTeacherReply, saveProxyUrl } from "./llm.js?v=14.0.0";
+import { romanizeKorean } from "./romanize.js?v=14.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=14.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=14.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=12.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=12.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=12.0.0";
+} from "./memory.js?v=14.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=14.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=14.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -305,19 +306,16 @@ function renderGuidedUi() {
       area.classList.remove("hidden");
     }
   } else {
-    // Step 2: 방금 문장 속 단어 1개 묻기
+    // Step 2: 대화 속 핵심 표현 자연스럽게 살펴보기 (기계적 객관식 퀴즈 톤 제거!)
     if (stepBadge) {
       stepBadge.textContent = isKoToVi
-        ? "② 단어 1개 뜻 맞히기 · Hỏi 1 từ"
-        : "② Hỏi nghĩa 1 từ · 단어 1개 뜻 맞히기";
+        ? "② 대화 속 표현 살펴보기 · Hiểu 1 từ tự nhiên"
+        : "② Hiểu 1 từ trong câu · 대화 속 표현 살펴보기";
     }
     if (area) {
       const w = item.word || {};
       const wTarget = isKoToVi ? w.vi : w.ko;
       const wPron = isKoToVi ? w.pron : w.roman;
-      const tipTop = isKoToVi
-        ? `❓ 방금 문장의 "${wTarget}" 뜻이 뭐예요? (말하거나 아래에서 고르세요)`
-        : `❓ Từ "${wTarget}" (${wPron || ""}) nghĩa là gì nhỉ? (Nói hoặc chạm đáp án!)`;
       const choices = Array.isArray(item.choices) && item.choices.length
         ? item.choices.slice()
         : [isKoToVi ? w.ko : w.vi].filter(Boolean);
@@ -327,8 +325,8 @@ function renderGuidedUi() {
 
       area.innerHTML = `
         <div class="guided-quiz-head">
-          <span class="guided-word-pill">🎯 ${escapeHtml(wTarget || "")}${wPron ? ` (${escapeHtml(wPron)})` : ""}</span>
-          <span class="guided-quiz-hint">${escapeHtml(isKoToVi ? "말하거나 고르세요" : "Nói hoặc chạm đáp án!")}</span>
+          <span class="guided-word-pill">💬 ${escapeHtml(wTarget || "")}${wPron ? ` (${escapeHtml(wPron)})` : ""}</span>
+          <span class="guided-quiz-hint">${escapeHtml(isKoToVi ? "편하게 말하거나 힌트를 눌러 보세요" : "Nói tự nhiên hoặc chạm gợi ý nhé!")}</span>
         </div>
         <div class="guided-choices" id="guided-quiz-choices"></div>
       `;
@@ -359,18 +357,30 @@ function presentCurrentGuidedSentence(autoSpeak = true, leadNote = null) {
   const isKoToVi = appState.directionId === "ko_to_vi";
   appState.guidedPhase = "repeat";
 
-  const target = isKoToVi ? item.vi : item.ko;
+  const target = isKoToVi ? item.vi : fixKoreanParticles(item.ko);
   const pron = isKoToVi ? (item.vi_pron_ko || viPhraseToHanoiHangul(target)) : (item.roman || romanizeKorean(target));
-  const meaning = isKoToVi ? item.ko : item.vi;
-  const helperTrans = leadNote
-    ? `${leadNote}\n${meaning}`
-    : (isKoToVi ? `${meaning} (천천히 따라 말해 보세요!)` : `${meaning} (Nghe cô đọc rồi nhắc lại nhé!)`);
+  const meaning = isKoToVi ? fixKoreanParticles(item.ko) : item.vi;
+  const coachText = leadNote
+    ? (isKoToVi ? fixKoreanParticles(leadNote) : leadNote)
+    : (isKoToVi
+        ? "편하게 시작해 볼까요? 일상에서 자주 쓰는 따뜻한 표현이에요. 듣고 천천히 따라 말해 보세요!"
+        : "Mình cùng bắt đầu thật thoải mái nhé! Câu này người Hàn dùng rất nhiều hằng ngày, bạn nghe rồi nhắc lại theo cô nhé!");
+  const nativeBcp = getNativeLangBcp47();
+  const targetBcp = getDirectionConfig().targetLang;
 
   const msg = {
     role: "teacher",
+    coach: coachText,
+    coachLang: nativeBcp,
+    targetLang: targetBcp,
     target,
     pron,
-    translation: helperTrans,
+    translation: meaning,
+    nextTurnExpect: "target",
+    speechSegments: [
+      ...(coachText ? [{ lang: nativeBcp, text: coachText, role: "coach" }] : []),
+      { lang: targetBcp, text: target, role: "target" },
+    ],
     correction: null,
   };
   appState.messages.push(msg);
@@ -379,7 +389,7 @@ function presentCurrentGuidedSentence(autoSpeak = true, leadNote = null) {
   setTeacherState("idle");
 
   if (autoSpeak && APP_CONFIG.ui.autoSpeakReply) {
-    speakTeacherText(target, false, { autoArmAfter: true });
+    speakTeacherReply(msg, false, { autoArmAfter: true });
   }
 }
 
@@ -1368,7 +1378,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=13.0.0");
+      const mod = await import("./teacher_3d.js?v=14.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1400,19 +1410,27 @@ async function setAvatarMode(nextMode) {
   }
 }
 
+function isSelfCamRenderable() {
+  if (!selfCam || !selfCam.isActive()) return false;
+  if (typeof selfCam.hasLiveFrames === "function") {
+    return Boolean(selfCam.hasLiveFrames());
+  }
+  return true;
+}
+
 function syncVideoViewLayout() {
   const stage = $("video-stage");
   if (!stage) return;
-  const camActive = Boolean(selfCam && selfCam.isActive());
-  // ★ 카메라가 켜져 있으면 preferredMainView(기본 "self"=내가 메인·선생님 PiP),
-  //   카메라 OFF/거부/미지원이면 메인이 비지 않게 자동으로 선생님 메인("teacher") 폴백!
-  const effectiveMain = camActive ? appState.preferredMainView : "teacher";
+  const camLive = isSelfCamRenderable();
+  // ★ 카메라가 실제 영상 프레임과 함께 ON일 때만 preferredMainView("self"=내 얼굴 메인) 허용!
+  //   카메라 OFF / 권한 거부 / 미지원 / 검은 프레임(videoWidth===0)이면 100% 선생님 메인("teacher") 폴백 (검은 공허 절대 금지!).
+  const effectiveMain = camLive ? appState.preferredMainView : "teacher";
   appState.mainView = effectiveMain;
   stage.dataset.mainView = effectiveMain;
 }
 
 function swapMainAndPip() {
-  if (!selfCam || !selfCam.isActive()) return false;
+  if (!isSelfCamRenderable()) return false;
   appState.preferredMainView = appState.mainView === "self" ? "teacher" : "self";
   syncVideoViewLayout();
   return true;
@@ -1679,19 +1697,33 @@ async function handleUserUtterance(spokenText) {
   if (!res.ok || !res.reply) {
     // 가이드 모드에서는 네트워크가 잠시 느려도 흐름이 끊기지 않도록 바로 부드러운 로컬 가이드 진행!
     if (inGuided && guidedContext) {
+      const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
+      const nativeBcp = getNativeLangBcp47();
+      const targetBcp = getDirectionConfig().targetLang;
       if (guidedContext.phase === "after_repeat") {
         appState.guidedPhase = "word_quiz";
+        const qCoach = isKoToVi
+          ? `정말 자연스럽게 잘 따라 하셨어요! 👏 방금 문장에 나온 ${wordWithTopic}(${guidedContext.wordPron}) 어떤 뜻일 것 같으세요? 편하게 짐작해 보셔도 돼요.`
+          : `Nghe bạn nói tự nhiên quá! 👏 Trong câu vừa rồi có từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' dùng rất nhiều hằng ngày, bạn thử đoán xem nghĩa là gì nhé?`;
         const qTarget = isKoToVi
-          ? `Giỏi lắm! Từ "${guidedContext.wordTarget}" nghĩa là gì nhỉ?`
-          : `아주 잘했어요! '${guidedContext.wordTarget}'는 무슨 뜻이에요?`;
+          ? `Hay quá! "${guidedContext.wordTarget}" nghe rất tự nhiên nhé.`
+          : fixKoreanParticles(`정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?`);
         const qTrans = isKoToVi
-          ? `아주 잘했어요! 👏 방금 문장에서 '${guidedContext.wordTarget}'는 무슨 뜻이에요?`
-          : `Bạn nói giỏi lắm! 👏 Từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' nghĩa là gì nhỉ?`;
+          ? `정말 좋아요! 방금 나온 ${wordWithTopic} 어떤 뜻일까요?`
+          : `Bạn nói tốt lắm! Từ '${guidedContext.wordTarget}' có nghĩa là gì nhỉ?`;
         const localMsg = {
           role: "teacher",
+          coach: qCoach,
+          coachLang: nativeBcp,
+          targetLang: targetBcp,
           target: qTarget,
           pron: isKoToVi ? viPhraseToHanoiHangul(qTarget) : romanizeKorean(qTarget),
           translation: qTrans,
+          nextTurnExpect: "native",
+          speechSegments: [
+            { lang: nativeBcp, text: qCoach, role: "coach" },
+            { lang: targetBcp, text: qTarget, role: "target" },
+          ],
           correction: null,
         };
         appState.messages.push(localMsg);
@@ -1699,7 +1731,7 @@ async function handleUserUtterance(spokenText) {
         renderGuidedUi();
         setTeacherState("idle");
         if (APP_CONFIG.ui.autoSpeakReply) {
-          speakTeacherText(localMsg.target, false, { autoArmAfter: true });
+          speakTeacherReply(localMsg, false, { autoArmAfter: true });
         }
         return;
       }
@@ -1707,11 +1739,11 @@ async function handleUserUtterance(spokenText) {
         appState.guidedIndex = (appState.guidedIndex + 1) % Math.max(1, appState.guidedDeck.length);
         const lead = guidedQuizCorrect
           ? (isKoToVi
-              ? `👏 정답이에요! '${guidedContext.wordTarget}' = ${guidedContext.wordMeaning}`
-              : `👏 Đúng rồi! '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}".`)
+              ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
+              : `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`)
           : (isKoToVi
-              ? `😊 괜찮아요! '${guidedContext.wordTarget}' = ${guidedContext.wordMeaning}`
-              : `😊 Không sao! '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}".`);
+              ? `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이어서 이 표현도 편하게 말해 볼까요?`
+              : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Bây giờ mình thử nói tiếp câu này nhé!`);
         presentCurrentGuidedSentence(true, lead);
         return;
       }
@@ -1763,25 +1795,44 @@ async function handleUserUtterance(spokenText) {
   updateReviewBadge();
 
   if (inGuided && guidedContext) {
+    const wordWithTopic = attachKoParticle(`'${guidedContext.wordTarget}'`, "은/는");
+    const nativeBcp = getNativeLangBcp47();
+    const targetBcp = getDirectionConfig().targetLang;
     if (guidedContext.phase === "after_repeat") {
       appState.guidedPhase = "word_quiz";
-      // LLM이 혹시 타깃 단어를 빠뜨려도 반드시 방금 문장의 그 단어 1개를 묻도록 보장
-      const hasWord = res.reply.target && res.reply.target.includes(guidedContext.wordTarget);
-      const qTarget = hasWord
-        ? res.reply.target
+      // LLM이 자연스럽게 만들어 준 coach + target을 그대로 살리고, 단어가 빠졌을 때만 부드럽게 보완!
+      const rawCoach = String(res.reply.coach || "").trim();
+      const rawTarget = String(res.reply.target || "").trim();
+      const hasWord =
+        rawTarget.includes(guidedContext.wordTarget) || rawCoach.includes(guidedContext.wordTarget);
+      const qCoach = rawCoach
+        ? (isKoToVi ? fixKoreanParticles(rawCoach) : rawCoach)
         : (isKoToVi
-            ? `Giỏi lắm! Từ "${guidedContext.wordTarget}" nghĩa là gì nhỉ?`
-            : `아주 잘했어요! '${guidedContext.wordTarget}'는 무슨 뜻이에요?`);
-      const qTrans = hasWord && res.reply.translation
-        ? res.reply.translation
+            ? `정말 자연스럽게 잘 따라 하셨어요! 👏 방금 문장에 나온 ${wordWithTopic}(${guidedContext.wordPron}) 어떤 뜻일 것 같으세요?`
+            : `Nghe bạn nói tự nhiên quá! 👏 Trong câu vừa rồi có từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' hay lắm, bạn thử đoán xem nghĩa là gì nhé?`);
+      const qTarget = hasWord && rawTarget
+        ? (isKoToVi ? rawTarget : fixKoreanParticles(rawTarget))
         : (isKoToVi
-            ? `아주 잘했어요! 👏 방금 문장의 '${guidedContext.wordTarget}'는 무슨 뜻이에요?`
-            : `Bạn nói tốt lắm! 👏 Từ '${guidedContext.wordTarget} (${guidedContext.wordPron})' nghĩa là gì nhỉ?`);
+            ? `Hay quá! "${guidedContext.wordTarget}" nghe rất tự nhiên nhé.`
+            : fixKoreanParticles(`정말 잘했어요! 여기서 ${wordWithTopic} 어떤 뜻일까요?`));
+      const qTrans = res.reply.translation
+        ? (isKoToVi ? fixKoreanParticles(res.reply.translation) : res.reply.translation)
+        : (isKoToVi
+            ? `정말 잘했어요! 방금 나온 ${wordWithTopic} 어떤 뜻일까요?`
+            : `Bạn nói tốt lắm! Từ '${guidedContext.wordTarget}' có nghĩa là gì nhỉ?`);
       const teacherMsg = {
         role: "teacher",
+        coach: qCoach,
+        coachLang: nativeBcp,
+        targetLang: targetBcp,
         target: qTarget,
         pron: isKoToVi ? viPhraseToHanoiHangul(qTarget) : romanizeKorean(qTarget),
         translation: qTrans,
+        nextTurnExpect: "native",
+        speechSegments: [
+          ...(qCoach ? [{ lang: nativeBcp, text: qCoach, role: "coach" }] : []),
+          ...(qTarget ? [{ lang: targetBcp, text: qTarget, role: "target" }] : []),
+        ],
         correction: res.reply.correction,
       };
       appState.messages.push(teacherMsg);
@@ -1792,24 +1843,25 @@ async function handleUserUtterance(spokenText) {
       }
       setTeacherState("idle");
       if (APP_CONFIG.ui.autoSpeakReply) {
-        speakTeacherText(teacherMsg.target, false, { autoArmAfter: true });
+        speakTeacherReply(teacherMsg, false, { autoArmAfter: true });
       }
       return;
     }
     if (guidedContext.phase === "after_word_quiz") {
-      // 따뜻한 칭찬/뜻 안내를 상단 알림으로 띄우고, 카드에는 정확히 다음 1문장만 깔끔하게 제시!
-      const praiseVi = guidedQuizCorrect
-        ? `👏 Đúng rồi! "${guidedContext.wordTarget}" = ${guidedContext.wordMeaning}`
-        : `😊 Không sao! "${guidedContext.wordTarget}" = ${guidedContext.wordMeaning}`;
-      const praiseKo = guidedQuizCorrect
-        ? `정답이에요! '${guidedContext.wordTarget}' 뜻은 '${guidedContext.wordMeaning}'예요. 다음 문장으로 넘어가요!`
-        : `괜찮아요! '${guidedContext.wordTarget}'는 '${guidedContext.wordMeaning}' 뜻이에요. 다음 문장 같이 해 봐요!`;
-      showNotice(praiseVi, praiseKo, "info");
+      // 따뜻한 공감·설명(Grok coach 우선)으로 자연스럽게 다음 표현으로 이어가기!
+      const fallbackLead = guidedQuizCorrect
+        ? (isKoToVi
+            ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
+            : `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`)
+        : (isKoToVi
+            ? `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이제 이 표현도 편하게 말해 볼까요?`
+            : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Mình thử nói tiếp câu này nhé!`);
+      const naturalLead = String(res.reply.coach || "").trim() || fallbackLead;
       if (teacher3d && typeof teacher3d.setExpression === "function") {
         teacher3d.setExpression(guidedQuizCorrect ? "happy" : "encourage");
       }
       appState.guidedIndex = (appState.guidedIndex + 1) % Math.max(1, appState.guidedDeck.length);
-      presentCurrentGuidedSentence(true);
+      presentCurrentGuidedSentence(true, naturalLead);
       return;
     }
   }
@@ -1865,6 +1917,9 @@ function renderMicEnvDiag(diagOverride = null) {
   const reuseCnt = Number(diag.reuseCount || 0);
   const modeLbl = appState.autoListenEnabled ? "자동듣기" : "눌러서말하기";
 
+  const camSt = selfCam && typeof selfCam.getStatus === "function" ? selfCam.getStatus() : null;
+  const camErrName = String((camSt && camSt.lastErrorName) || "").trim();
+
   const parts = [env.label];
   if (recognizer && recognizer.engine === "whisper") {
     if (streamSt === "live") {
@@ -1877,11 +1932,21 @@ function renderMicEnvDiag(diagOverride = null) {
     parts.push(modeLbl);
   }
   if (errName) {
-    parts.push(`⚠️ ${errName}${errStage ? ` (${errStage})` : ""}`);
+    parts.push(`🎤⚠️ ${errName}${errStage ? ` (${errStage})` : ""}`);
+  }
+  // ★ 카메라 상태 & 정확한 에러명 진단 표시 (Samsung/안드로이드 카메라 원인 즉시 파악!)
+  if (camSt) {
+    if (camSt.active && camSt.hasLiveFrames) {
+      parts.push(camSt.resolution ? `📷ON(${camSt.resolution})` : "📷ON");
+    } else if (camErrName) {
+      parts.push(`📷⚠️ ${camErrName}`);
+    } else {
+      parts.push("📷OFF");
+    }
   }
 
   el.textContent = parts.join(" · ");
-  el.classList.toggle("has-err", Boolean(errName));
+  el.classList.toggle("has-err", Boolean(errName || camErrName));
 }
 
 function switchToIosPushToTalk(rawErrorName = "", stage = "") {
@@ -2235,18 +2300,29 @@ function bindEvents() {
   async function handleCameraToggle() {
     if (!selfCam) return;
     const res = await selfCam.toggle();
-    if (!res.ok && res.reason === "denied") {
-      showNotice(
-        "Chưa cấp quyền camera — giữ chế độ sóng micro nhé (video không bao giờ gửi lên máy chủ).",
-        "카메라 권한이 꺼져 있어 마이크 파형 PiP로 유지합니다. (허용해도 영상은 내 화면 전용 · 전송 0%)",
-        "info"
-      );
-    } else if (!res.ok && res.reason === "unsupported") {
-      showNotice(
-        "Không tìm thấy camera — giữ chế độ sóng micro nhé.",
-        "사용 가능한 카메라가 없어 마이크 파형 PiP로 표시합니다.",
-        "info"
-      );
+    syncVideoViewLayout();
+    renderMicEnvDiag();
+    if (!res.ok) {
+      const errTag = res.rawName ? ` [${res.rawName}]` : "";
+      if (res.reason === "denied") {
+        showNotice(
+          `Chưa cấp quyền camera${errTag} — hiển thị cô giáo làm màn hình chính nhé!`,
+          `카메라 권한이 꺼져 있어${errTag} 선생님 메인 화면으로 유지합니다. (허용해도 영상은 내 화면 전용 · 전송 0%)`,
+          "info"
+        );
+      } else if (res.reason === "unsupported" || res.reason === "no-device") {
+        showNotice(
+          `Không tìm thấy camera${errTag} — hiển thị cô giáo làm màn hình chính nhé!`,
+          `사용 가능한 카메라가 없어${errTag} 선생님 메인 화면으로 표시합니다.`,
+          "info"
+        );
+      } else {
+        showNotice(
+          `Camera tạm không mở được${errTag} — hiển thị cô giáo làm màn hình chính nhé!`,
+          `카메라를 열지 못해${errTag} 선생님 메인 화면으로 자동 전환했습니다. (다른 앱 카메라 사용 중이면 닫고 다시 눌러주세요)`,
+          "warn"
+        );
+      }
     }
   }
 
@@ -2265,7 +2341,7 @@ function bindEvents() {
     $("self-mic-pip").addEventListener("click", () => {
       // 내가 우상단 PiP에 있을 때 탭하면 내가 메인으로 원복! (카메라 OFF 상태면 카메라 켜기)
       if (appState.mainView === "teacher") {
-        if (selfCam && selfCam.isActive()) {
+        if (isSelfCamRenderable()) {
           swapMainAndPip();
         } else {
           handleCameraToggle();
@@ -2391,7 +2467,10 @@ async function init() {
     videoEl: $("self-cam-video"),
     camBtnEl: $("btn-camera"),
     config: APP_CONFIG.cameraPip || {},
-    onStateChange: () => syncVideoViewLayout(),
+    onStateChange: () => {
+      syncVideoViewLayout();
+      renderMicEnvDiag();
+    },
   });
   appState.autoListenEnabled = loadSavedAutoListen();
   renderAutoListenUi();
