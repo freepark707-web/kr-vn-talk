@@ -6,7 +6,7 @@
 // ★ 일반 Safari/Chrome/PC 브라우저: 아무 동작 안 함 (배너 숨김)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
 
 export function detectInAppBrowser(uaString) {
   const ua = String(

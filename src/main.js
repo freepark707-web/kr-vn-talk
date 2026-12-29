@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,8 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=19.0.0";
+  stripAllEmojis,
+} from "./tts.js?v=20.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -26,25 +27,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=19.0.0";
+} from "./stt.js?v=20.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=19.0.0";
-import { romanizeKorean } from "./romanize.js?v=19.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=19.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=19.0.0";
+} from "./llm.js?v=20.0.0";
+import { romanizeKorean } from "./romanize.js?v=20.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=20.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=20.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=19.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=19.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=19.0.0";
+} from "./memory.js?v=20.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=20.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=20.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -823,13 +824,13 @@ function showSessionFarewell() {
   const isKoToVi = appState.directionId === "ko_to_vi";
   if (n > 0) {
     titleEl.textContent = isKoToVi
-      ? `오늘 ${n}개 배웠어요! 또 놀러와요 😊`
-      : `오늘 ${n}개 표현을 만났어요! 또 놀러와요 😊`;
+      ? `오늘 ${n}개 배웠어요! 또 놀러와요.`
+      : `오늘 ${n}개 표현을 만났어요! 또 놀러와요.`;
     subEl.textContent = isKoToVi
       ? `천천히 정말 잘하고 있어요 · Hôm nay bạn đã biết thêm ${n} cách nói mới rồi!`
       : `Hôm nay bạn đã biết thêm ${n} biểu đạt tiếng Hàn mới rồi! Rảnh lại ghé chơi với cô nhé.`;
   } else {
-    titleEl.textContent = "오늘도 편하게 수다 떨어줘서 고마워요! 😊";
+    titleEl.textContent = "오늘도 편하게 수다 떨어줘서 고마워요!";
     subEl.textContent = "Cảm ơn bạn đã trò chuyện cùng cô hôm nay! Lần sau lại ghé chơi nhé.";
   }
   card.classList.remove("hidden");
@@ -1214,10 +1215,10 @@ function renderLatestTeacherCard(msg) {
   const transEl = $("t-vi");
   const corrBox = $("t-correction");
 
-  const coachText = String(msg.coach || "").trim();
+  const coachText = stripAllEmojis(msg.coach || "");
   if (coachEl) {
     if (coachText) {
-      const coachBadge = isKoToVi ? "💬 설명·피드백" : "💬 Giải thích";
+      const coachBadge = isKoToVi ? "설명·피드백" : "Giải thích";
       coachEl.innerHTML = `<span class="t-coach-tag">${coachBadge}</span>${escapeHtml(coachText)}`;
       coachEl.classList.remove("hidden");
     } else {
@@ -1229,11 +1230,11 @@ function renderLatestTeacherCard(msg) {
   appState.webSpeechManualLang = null;
   renderSttLangPill();
 
-  const targetText = msg.target || (isKoToVi ? msg.vi : msg.ko) || "";
+  const targetText = stripAllEmojis(msg.target || (isKoToVi ? msg.vi : msg.ko) || "");
   const pronText =
     msg.pron ||
     (isKoToVi ? viPhraseToHanoiHangul(targetText) : romanizeKorean(targetText));
-  const transText = msg.translation || (isKoToVi ? msg.ko : msg.vi) || "";
+  const transText = stripAllEmojis(msg.translation || (isKoToVi ? msg.ko : msg.vi) || "");
 
   mainEl.textContent = targetText;
   renderViToneStrip(isKoToVi ? targetText : "");
@@ -1247,14 +1248,14 @@ function renderLatestTeacherCard(msg) {
 
   if (msg.correction && (msg.correction.natural || msg.correction.tip || msg.correction.tip_vi || msg.correction.tip_ko)) {
     const orig = msg.correction.original
-      ? `<span class="corr-orig">${escapeHtml(msg.correction.original)}</span> → `
+      ? `<span class="corr-orig">${escapeHtml(stripAllEmojis(msg.correction.original))}</span> → `
       : "";
     const nat = msg.correction.natural
-      ? `<strong class="corr-nat">${escapeHtml(msg.correction.natural)}</strong>`
+      ? `<strong class="corr-nat">${escapeHtml(stripAllEmojis(msg.correction.natural))}</strong>`
       : "";
-    const tipStr = msg.correction.tip || msg.correction.tip_ko || msg.correction.tip_vi || "";
+    const tipStr = stripAllEmojis(msg.correction.tip || msg.correction.tip_ko || msg.correction.tip_vi || "");
     const tip = tipStr ? `<div class="corr-tip">${escapeHtml(tipStr)}</div>` : "";
-    corrBox.innerHTML = `<div class="corr-line">💡 ${orig}${nat}</div>${tip}`;
+    corrBox.innerHTML = `<div class="corr-line">${orig}${nat}</div>${tip}`;
     corrBox.classList.remove("hidden");
   } else {
     corrBox.classList.add("hidden");
@@ -1326,7 +1327,7 @@ function renderHistoryModal() {
       const transText = m.translation || "";
       row.innerHTML = `
         <div class="hist-who">${escapeHtml(dirCfg.teacher.displayName)}</div>
-        ${coachText ? `<div class="hist-vi" style="margin-bottom:4px;opacity:0.92;">💬 ${escapeHtml(coachText)}</div>` : ""}
+        ${coachText ? `<div class="hist-vi" style="margin-bottom:4px;opacity:0.92;">${escapeHtml(stripAllEmojis(coachText))}</div>` : ""}
         <div class="hist-ko">${escapeHtml(targetText)}</div>
         <div class="hist-rom">${escapeHtml(pronText)}</div>
         <div class="hist-vi">${escapeHtml(transText)}</div>
@@ -1514,6 +1515,7 @@ async function speakTeacherReply(msg, slow = false, { autoArmAfter = false } = {
   const result = await speakMixedSegments(segments, {
     slow: false,
     baseRate: getEffectiveTtsRate(),
+    explicitRate: appState.activeSpeedId !== "auto",
     onStart: () => setTeacherState("speaking"),
     onBoundary: () => {
       if (teacher3d && typeof teacher3d.pulseSpeechBoundary === "function") {
@@ -1564,6 +1566,7 @@ async function speakTeacherText(text, slow = false, { autoArmAfter = false } = {
     lang: dirCfg.targetLang,
     slow,
     baseRate: getEffectiveTtsRate(),
+    explicitRate: appState.activeSpeedId !== "auto",
     onStart: () => setTeacherState("speaking"),
     onBoundary: () => {
       if (teacher3d && typeof teacher3d.pulseSpeechBoundary === "function") {
@@ -1645,7 +1648,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=19.0.0");
+      const mod = await import("./teacher_3d.js?v=20.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1749,20 +1752,20 @@ function startCall(topic) {
 
     if (isYoung) {
       if (isKoToVi) {
-        coachText = "우와~ 반가워요! 🎉 우리 놀이처럼 신나게 수다 떨어 볼까요? 궁금한 말이 있으면 언제든 '이거 뭐예요?' 물어봐요! 😊";
+        coachText = "우와, 반가워요! 우리 놀이처럼 신나게 수다 떨어 볼까요? 궁금한 말이 있으면 언제든 이거 뭐예요 하고 물어봐요!";
         targetText = "Xin chào!";
         pronText = viPhraseToHanoiHangul(targetText);
         transText = "안녕!";
       } else {
-        coachText = "Ôi chào bạn nhỏ đáng yêu! 🎉 Mình cùng chơi và nói chuyện thật vui nhé, tò mò từ nào cứ hỏi cô nha! 😊";
+        coachText = "Ôi chào bạn nhỏ đáng yêu! Mình cùng chơi và nói chuyện thật vui nhé, tò mò từ nào cứ hỏi cô nha!";
         targetText = "안녕!";
         pronText = romanizeKorean(targetText);
         transText = "Xin chào!";
       }
     } else {
       coachText = isKoToVi
-        ? "어서 와요! 😊 편하게 수다 떨다가 궁금한 말이 있으면 언제든 '이거 베트남어로 뭐예요?' 물어보세요. 저도 한국어 궁금한 거 가끔 물어볼게요!"
-        : "Chào mừng bạn đến chơi! 😊 Mình cứ trò chuyện thật thoải mái nhé, tò mò từ nào cứ hỏi cô, và thỉnh thoảng cô cũng hỏi tiếng Việt nha!";
+        ? "어서 와요! 편하게 수다 떨다가 궁금한 말이 있으면 언제든 이거 베트남어로 뭐예요 하고 물어보세요. 저도 한국어 궁금한 거 가끔 물어볼게요!"
+        : "Chào mừng bạn đến chơi! Mình cứ trò chuyện thật thoải mái nhé, tò mò từ nào cứ hỏi cô, và thỉnh thoảng cô cũng hỏi tiếng Việt nha!";
     }
     return {
       role: "teacher",
@@ -2112,8 +2115,8 @@ async function handleUserUtterance(spokenText) {
               ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
               : `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`)
           : (isKoToVi
-              ? `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이어서 이 표현도 편하게 말해 볼까요?`
-              : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Bây giờ mình thử nói tiếp câu này nhé!`);
+              ? `괜찮아요, 처음엔 헷갈릴 수 있어요! ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이어서 이 표현도 편하게 말해 볼까요?`
+              : `Không sao đâu, mới học ai cũng vậy mà! '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Bây giờ mình thử nói tiếp câu này nhé!`);
         presentCurrentGuidedSentence(true, lead);
         return;
       }
@@ -2252,8 +2255,8 @@ async function handleUserUtterance(spokenText) {
             ? `맞아요, 정확하게 느끼셨어요! 👏 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이 흐름 그대로 다음 표현도 같이 말해 볼까요?`
             : `Đúng rồi, bạn nắm bắt nhanh quá! 👏 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" đó. Mình nối tiếp câu chuyện với câu này nhé!`)
         : (isKoToVi
-            ? `괜찮아요, 처음엔 헷갈릴 수 있어요! 😊 ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이제 이 표현도 편하게 말해 볼까요?`
-            : `Không sao đâu, mới học ai cũng vậy mà! 😊 '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Mình thử nói tiếp câu này nhé!`);
+            ? `괜찮아요, 처음엔 헷갈릴 수 있어요! ${wordWithTopic} '${guidedContext.wordMeaning}'라는 뜻이에요. 이제 이 표현도 편하게 말해 볼까요?`
+            : `Không sao đâu, mới học ai cũng vậy mà! '${guidedContext.wordTarget}' nghĩa là "${guidedContext.wordMeaning}" nhé. Mình thử nói tiếp câu này nhé!`);
       const naturalLead = String(res.reply.coach || "").trim() || fallbackLead;
       if (teacher3d && typeof teacher3d.setExpression === "function") {
         teacher3d.setExpression(guidedQuizCorrect ? "happy" : "encourage");

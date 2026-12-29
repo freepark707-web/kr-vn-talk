@@ -1,17 +1,24 @@
 // ============================================================================
 // 🔊 src/tts.js — 브라우저 내장 무료 양방향 TTS (한국어 ko-KR / 베트남어 vi-VN)
-// ★ v19.0.0 개선:
-//   1) 연속된 같은 언어 구간은 1개 utterance로 병합 (단어/음절/쉼표 쪼개짐·cancel 끊김 제거)
-//   2) 이모지·읽지 못하는 기호는 TTS 읽기용 텍스트에서만 제거 (화면 표시 100% 유지)
-//   3) 베트남어 보이스 우선순위(HoaiMy/Linh/Google tiếng Việt/An) + 콜드스타트 대기 + 자연 폴백
+// ★ v20.0.0 개선:
+//   1) 이모지·그림문자 100% 제거 공용 함수(stripAllEmojis) + TTS 전용 정제(sanitizeTextForTts)
+//   2) 베트남어 단음절 뚝뚝 끊김 근본 해결:
+//      - vi-VN 자연 속도 하한 보장(normal >= 1.0, slow >= 0.86, iOS 0.92 감속 미적용)
+//      - 모바일(Android/iOS)에서 끊기는 -network 스트리밍 보이스 대신 localService 온디바이스 보이스 최우선
+//      - 연속 같은 언어 1 utterance 병합 + 언어 전환 시에만 깔끔한 80ms 엔진 전환 안정화
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+const IS_ANDROID =
+  typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "");
+
+const IS_MOBILE = IS_IOS || IS_ANDROID;
 
 let speechSynthUnlocked = false;
 let speakToken = 0;
@@ -45,7 +52,6 @@ function ensureVoicesListener() {
   }
 }
 
-// Android Chrome / Safari 콜드스타트에서 getVoices()가 빈 배열인 순간을 짧게 보완
 export function waitForVoicesReady(timeoutMs = 280) {
   ensureVoicesListener();
   const existing = refreshVoicesCache();
@@ -71,8 +77,32 @@ export function waitForVoicesReady(timeoutMs = 280) {
   });
 }
 
-export function getTtsRate(slow = false, baseRate = null) {
+// ★ 베트남어(단음절 고립어)는 rate < 0.96으로 낮추면 음절마다 끊겨(뚝-뚝-뚝) 들림!
+//   -> vi-VN은 normal >= 1.0, slow >= 0.86 자연 유창 하한을 보장하고 iOS 0.92 추가 감속을 적용하지 않음.
+export function getTtsRate(slow = false, baseRate = null, lang = "ko-KR", { explicitRate = false } = {}) {
   const cfg = APP_CONFIG.tts;
+  const isVi = String(lang || "").toLowerCase().startsWith("vi");
+
+  if (isVi) {
+    const viNormalMin = Number(cfg.viMinNormalRate) || 1.0;
+    const viSlowMin = Number(cfg.viMinSlowRate) || 0.86;
+    if (slow) {
+      const requested =
+        typeof baseRate === "number" && Number.isFinite(baseRate) && baseRate > 0
+          ? baseRate * cfg.slowMultiplier
+          : viSlowMin;
+      return Number(Math.max(viSlowMin, Math.min(1.0, requested)).toFixed(2));
+    }
+    if (explicitRate && typeof baseRate === "number" && Number.isFinite(baseRate) && baseRate > 0) {
+      return Number(Math.max(0.85, Math.min(1.3, baseRate)).toFixed(2));
+    }
+    const desired =
+      typeof baseRate === "number" && Number.isFinite(baseRate) && baseRate > 0
+        ? Math.max(viNormalMin, baseRate)
+        : viNormalMin;
+    return Number(Math.min(1.2, desired).toFixed(2));
+  }
+
   const normal =
     typeof baseRate === "number" && Number.isFinite(baseRate) && baseRate > 0
       ? baseRate
@@ -121,21 +151,21 @@ export function bindFirstGestureUnlock() {
 }
 
 // ============================================================================
-// 🧹 TTS 읽기 전용 텍스트 정제 (이모지·말 못하는 기호 제거 — 화면 표시 텍스트는 건드리지 않음!)
+// 🧹 100% 이모지 완전 제거(UI + TTS 공통) & TTS 읽기 전용 정제
 // ============================================================================
 const EMOJI_AND_SYMBOL_RE = (() => {
   try {
     return new RegExp(
-      "[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\uFE0E\\uFE0F\\u200D\\u20E3\\u2600-\\u27BF\\u2B00-\\u2BFF\\u2300-\\u23FF]",
+      "[\\p{Extended_Pictographic}\\p{Emoji_Presentation}\\p{Regional_Indicator}\\uFE0E\\uFE0F\\u200D\\u20E3\\u2600-\\u27BF\\u2B00-\\u2BFF\\u2300-\\u23FF]",
       "gu"
     );
   } catch (_e) {
-    // 구형 WebView 폴백 (서로게이트 페어 이모지 + 기호 블록)
     return /[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\u2B00-\u2BFF\u2300-\u23FF\uFE0E\uFE0F\u200D\u20E3]/g;
   }
 })();
 
-export function sanitizeTextForTts(rawText) {
+// 화면 표시용 텍스트에서도 모든 이모지·그림문자를 100% 제거 (문장부호·따옴표는 유지)
+export function stripAllEmojis(rawText) {
   let s = String(rawText || "");
   if (!s) return "";
   try {
@@ -143,16 +173,23 @@ export function sanitizeTextForTts(rawText) {
   } catch (_e) {
     /* ignore */
   }
+  s = s
+    .replace(EMOJI_AND_SYMBOL_RE, "")
+    .replace(/[\uD800-\uDFFF]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,!?.])/g, "$1")
+    .trim();
+  return s;
+}
 
-  // 1) 이모지·국기·변형 선택자·ZWJ·특수 기호 제거
-  s = s.replace(EMOJI_AND_SYMBOL_RE, " ");
-  // 남은 서로게이트 조각(혹시 모를 깨진 이모지) 정리
-  s = s.replace(/[\uD800-\uDFFF]/g, " ");
+export function sanitizeTextForTts(rawText) {
+  let s = stripAllEmojis(rawText);
+  if (!s) return "";
 
-  // 2) TTS가 어색하게 읽거나 멈추는 괄호·화살표·특수문자를 자연스러운 공백/쉼으로 변환
+  // TTS가 어색하게 읽거나 멈추는 괄호·기호·장식문자를 자연스러운 공백으로 정리
   s = s
     .replace(/[「」『』【】《》〈〉<>[\](){}""''`“”‘’]/g, " ")
-    .replace(/[·•●○◆◇■□▲△▶►★☆※†‡§¶°±×÷=+|\\/_^@#&]/g, " ")
+    .replace(/[·•●○◆◇■□▲△▶►★☆※†‡§¶°±×÷=+|\\/_^@#&:;]/g, " ")
     .replace(/[→←↑↓↗↘↖↙↔⇄⇒⇐]/g, " ")
     .replace(/[—–―]/g, ", ")
     .replace(/~+/g, " ")
@@ -163,10 +200,8 @@ export function sanitizeTextForTts(rawText) {
     .replace(/\s+/g, " ")
     .trim();
 
-  // 앞쪽 고아 구두점 정리
   s = s.replace(/^[,.;:!?]+\s*/, "").trim();
 
-  // 읽을 수 있는 글자나 숫자가 하나도 없으면 빈 문자열 반환 (이모지 전용 구간 스킵!)
   if (!/[가-힣A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF]/.test(s)) {
     return "";
   }
@@ -174,33 +209,46 @@ export function sanitizeTextForTts(rawText) {
 }
 
 // ============================================================================
-// 🎙️ 한국어 / 베트남어 최적 보이스 선택 (자연스러운 Neural/Enhanced 우선 + 깔끔한 폴백)
+// 🎙️ 한국어 / 베트남어 최적 보이스 선택
+// ★ 모바일(Android/iOS)에서는 네트워크 스트리밍(-network) 끊김을 막기 위해
+//   localService 온디바이스 보이스(vi-vn-x-*-local / Linh Enhanced / Linh)를 최우선 선택!
 // ============================================================================
 function scoreVoice(voice, isVi, preferred) {
   const name = String(voice.name || "").toLowerCase();
+  const uri = String(voice.voiceURI || "").toLowerCase();
   const lang = String(voice.lang || "").toLowerCase().replace("_", "-");
+  const hay = `${name} ${uri}`;
   let score = 0;
 
   if (isVi) {
     if (lang === "vi-vn") score += 60;
     else if (lang.startsWith("vi")) score += 45;
-    else if (/vietnam|tiếng việt|tieng viet|hoaimy|namminh/.test(name)) score += 35;
+    else if (/vietnam|tiếng việt|tieng viet|hoaimy|namminh/.test(hay)) score += 35;
   } else {
     if (lang === "ko-kr") score += 60;
     else if (lang.startsWith("ko")) score += 45;
   }
 
   for (let i = 0; i < preferred.length; i += 1) {
-    if (name.includes(preferred[i])) {
-      score += 40 - i * 3;
+    if (hay.includes(preferred[i])) {
+      score += 36 - i * 2;
       break;
     }
   }
 
-  // 자연스러운 고품질 보이스 가산점 (로봇형 compact보다 우선)
-  if (/natural|neural|online|enhanced|premium|siri/.test(name)) score += 18;
-  if (/compact|espeak/.test(name)) score -= 20;
-  if (voice.localService) score += 2;
+  if (IS_MOBILE) {
+    // 모바일에서는 온디바이스 로컬 보이스가 네트워크 버퍼링 뚝뚝 끊김이 0%!
+    if (voice.localService) score += 40;
+    if (/local/.test(hay)) score += 18;
+    if (/enhanced|premium|siri/.test(hay)) score += 22;
+    if (/network/.test(hay) && !voice.localService) score -= 30;
+  } else {
+    // 데스크탑(Windows/Edge/Mac)에서는 Natural/Neural/Enhanced 우선
+    if (/natural|neural|online|enhanced|premium|siri/.test(hay)) score += 24;
+    if (voice.localService) score += 4;
+  }
+
+  if (/compact|espeak/.test(hay)) score -= 22;
   return score;
 }
 
@@ -214,9 +262,12 @@ export function pickBestVoice(lang = "ko-KR") {
   const prefix = isVi ? "vi" : "ko";
   const preferred = isVi
     ? APP_CONFIG.tts.preferredVoicesVi || [
-        "hoaimy",
         "linh (enhanced)",
         "linh",
+        "vi-vn-x-gft-local",
+        "vi-vn-x-vid-local",
+        "vi-vn-x-vie-local",
+        "hoaimy",
         "google tiếng việt",
         "google vietnamese",
         "namminh",
@@ -240,9 +291,6 @@ export function pickBestVoice(lang = "ko-KR") {
     return matching[0];
   }
 
-  // ★ 해당 언어 보이스가 기기에 없을 때:
-  // 잘못된 타 언어 보이스(예: 한국어 보이스로 베트남어 강제 읽기)를 억지로 묶지 않고
-  // null을 반환해 OS 자체 lang="vi-VN" 엔진 폴백을 유도 (단, default 보이스가 있다면 자연스럽게 OS 위임)
   return null;
 }
 
@@ -262,15 +310,12 @@ export function isTtsSupported() {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
-// ★ 문장/단어 쪼개짐 최소화: maxChunkLen(기본 320자) 이하면 무조건 1 utterance!
-//   초과 시에도 쉼표·단어 단위로 쪼개지 않고 오직 문장 종결(.!?) 기준으로만 분할 + 절대 잘라버리지 않음.
 export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 320) {
   const clean = sanitizeTextForTts(text);
   if (!clean) return [];
   const limit = Math.max(120, Number(maxLen) || 320);
   if (clean.length <= limit) return [clean];
 
-  // 문장 종결 부호(.!?) 기준으로만 분할 (쉼표·단어·음절 단위 분할 금지!)
   const sentences = (clean.match(/[^.!?。]+[.!?。]*/g) || [clean])
     .map((s) => s.trim())
     .filter(Boolean);
@@ -290,7 +335,6 @@ export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 320)
     if (s.length <= limit) {
       cur = s;
     } else {
-      // 극단적으로 긴 단일 문장만 공백 경계로 안전 분할 (텍스트 유실 0%)
       let rest = s;
       while (rest.length > limit) {
         let cut = rest.lastIndexOf(" ", limit);
@@ -331,7 +375,15 @@ export function stopKoreanSpeech() {
   stopSpeech();
 }
 
-function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { cancelBefore = false } = {}) {
+function speakSingleChunk(
+  chunk,
+  lang,
+  slow,
+  baseRate,
+  myToken,
+  onBoundary,
+  { cancelBefore = false, langChanged = false, explicitRate = false } = {}
+) {
   return new Promise((resolve) => {
     const spoken = sanitizeTextForTts(chunk);
     if (!spoken || !isTtsSupported() || myToken !== speakToken) {
@@ -339,6 +391,7 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
       return;
     }
     let settled = false;
+    let chosenVoiceName = null;
     const done = (ok = true, voiceName = null) => {
       if (settled) return;
       settled = true;
@@ -348,9 +401,8 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
     };
     pendingDone = done;
 
-    // 베트남어는 음절당 글자 수가 많아 여유 있는 타임아웃 계산
     const isVi = String(lang || "").toLowerCase().startsWith("vi");
-    const msPerChar = isVi ? 190 : 250;
+    const msPerChar = isVi ? 185 : 245;
     const maxTimeout = Math.max(12000, Number(APP_CONFIG.tts.utterTimeoutMs) || 16000);
     const smartTimeoutMs = Math.min(
       maxTimeout,
@@ -369,7 +421,6 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
     }
 
     let utter;
-    let chosenVoiceName = null;
     try {
       utter = new SpeechSynthesisUtterance(spoken);
       utter.lang = lang || APP_CONFIG.tts.lang;
@@ -382,7 +433,7 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
           /* ignore */
         }
       }
-      utter.rate = getTtsRate(slow, baseRate);
+      utter.rate = getTtsRate(slow, baseRate, utter.lang, { explicitRate });
       utter.pitch = APP_CONFIG.tts.pitch;
       utter.volume = APP_CONFIG.tts.volume;
       utter.onboundary = () => {
@@ -392,7 +443,6 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
       };
       utter.onend = () => done(true, chosenVoiceName);
       utter.onerror = (ev) => {
-        // interrupted/canceled는 정상 중단, 그 외 일시 오류는 다음 발화가 막히지 않도록 soft-fail
         const errCode = ev && ev.error ? String(ev.error) : "";
         if (errCode === "canceled" || errCode === "interrupted") {
           done(false, chosenVoiceName);
@@ -420,8 +470,10 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
       }
     };
 
-    // 같은 세션 내 연속 구간에서는 불필요한 40ms 정지 없이 자연스럽게 이어 재생
-    if (IS_IOS || !cancelBefore) {
+    // Android에서 ko-KR <-> vi-VN 보이스 전환 직후 첫 음절 짤림 방지용 80ms 안정화
+    if (IS_ANDROID && langChanged) {
+      setTimeout(doSpeak, 80);
+    } else if (IS_IOS || !cancelBefore) {
       doSpeak();
     } else {
       setTimeout(doSpeak, 40);
@@ -431,7 +483,7 @@ function speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, { ca
 
 export async function speakText(
   text,
-  { lang = "ko-KR", slow = false, baseRate = null, onStart, onBoundary, onEnd } = {}
+  { lang = "ko-KR", slow = false, baseRate = null, explicitRate = false, onStart, onBoundary, onEnd } = {}
 ) {
   stopSpeech();
   const chunks = splitTtsChunks(text);
@@ -457,6 +509,8 @@ export async function speakText(
     spokenChunks.push(chunk);
     const res = await speakSingleChunk(chunk, lang, slow, baseRate, myToken, onBoundary, {
       cancelBefore: i === 0,
+      langChanged: false,
+      explicitRate,
     });
     if (!res.ok) {
       ok = false;
@@ -476,10 +530,6 @@ export async function speakKorean(text, opts = {}) {
 
 // ============================================================================
 // 🌐 혼합 언어(베트남어 + 한국어) 자연 병합 분절 TTS
-// ★ 핵심 원칙:
-//   - 이모지·읽기 방해 기호를 먼저 정제(sanitizeTextForTts)
-//   - 연속된 같은 언어는 무조건 한 덩어리(1 utterance)로 묶음 (단어/음절 분할 0%)
-//   - 오직 한국어(한글) ↔ 베트남어(라틴+성조) 전환 지점에서만 보이스 교체
 // ============================================================================
 const KO_CHAR_RE = /[가-힣]/;
 const VI_LATIN_RE = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/;
@@ -494,7 +544,6 @@ export function splitMixedLanguageSegments(text, { defaultLang = "vi-VN" } = {})
   if (hasVi && !hasKo) return [{ lang: "vi-VN", text: clean }];
   if (!hasKo && !hasVi) return [{ lang: defaultLang, text: clean }];
 
-  // 한글 덩어리 / 베트남어(라틴+확장 성조 전체) 덩어리 / 중립 문자(공백·숫자·구두점)로 토큰화
   const pieces =
     clean.match(/[가-힣]+|[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]+|[^가-힣A-Za-z\u00C0-\u024F\u1E00-\u1EFF]+/g) ||
     [clean];
@@ -515,7 +564,6 @@ export function splitMixedLanguageSegments(text, { defaultLang = "vi-VN" } = {})
     const isKo = KO_CHAR_RE.test(part);
     const isVi = VI_LATIN_RE.test(part);
     if (!isKo && !isVi) {
-      // 공백·숫자·구두점은 언어 전환을 유발하지 않고 현재 언어 덩어리에 그대로 이어 붙임
       curBuf += part;
       continue;
     }
@@ -528,15 +576,13 @@ export function splitMixedLanguageSegments(text, { defaultLang = "vi-VN" } = {})
   }
   flush();
 
-  // 2차 안전 병합: 혹시 같은 언어 세그먼트가 인접해 있으면 1개 utterance로 합침
   const merged = [];
   for (const seg of rawSegs) {
     const cleanedSeg = sanitizeTextForTts(seg.text);
     if (!cleanedSeg) continue;
     const prev = merged[merged.length - 1];
     if (prev && prev.lang === seg.lang) {
-      const sep = /[.!?,]$/.test(prev.text) ? " " : " ";
-      prev.text = `${prev.text}${sep}${cleanedSeg}`.replace(/\s+/g, " ").trim();
+      prev.text = `${prev.text} ${cleanedSeg}`.replace(/\s+/g, " ").trim();
     } else {
       merged.push({ lang: seg.lang, text: cleanedSeg });
     }
@@ -571,7 +617,6 @@ export function buildMergedSpeechPlan(rawSegments, { slow = false, baseRate = nu
     });
   });
 
-  // ★ 연속된 같은 언어 구간은 1 utterance로 통합 (단, 느리게(slow) 요청 시 target과 coach 속도 차이는 유지)
   const merged = [];
   for (const item of expanded) {
     const prev = merged[merged.length - 1];
@@ -585,8 +630,10 @@ export function buildMergedSpeechPlan(rawSegments, { slow = false, baseRate = nu
   }
 
   return merged.map((seg) => {
-    const segRate =
-      seg.role === "coach"
+    const isVi = String(seg.lang || "").toLowerCase().startsWith("vi");
+    const segRate = isVi
+      ? Math.max(Number(APP_CONFIG.tts.viMinNormalRate) || 1.0, Number(baseRate || 1.0))
+      : seg.role === "coach"
         ? Math.max(0.92, Number(baseRate || APP_CONFIG.tts.normalRate))
         : baseRate;
     return {
@@ -599,7 +646,7 @@ export function buildMergedSpeechPlan(rawSegments, { slow = false, baseRate = nu
 
 export async function speakMixedSegments(
   rawSegments,
-  { slow = false, baseRate = null, onStart, onSegmentStart, onBoundary, onEnd } = {}
+  { slow = false, baseRate = null, explicitRate = false, onStart, onSegmentStart, onBoundary, onEnd } = {}
 ) {
   stopSpeech();
   const plan = buildMergedSpeechPlan(rawSegments, { slow, baseRate });
@@ -618,6 +665,7 @@ export async function speakMixedSegments(
 
   let ok = true;
   let utteranceIndex = 0;
+  let prevLang = null;
   for (let i = 0; i < plan.length; i += 1) {
     if (myToken !== speakToken) {
       ok = false;
@@ -635,9 +683,13 @@ export async function speakMixedSegments(
         ok = false;
         break;
       }
+      const langChanged = Boolean(prevLang && prevLang !== seg.lang);
       const res = await speakSingleChunk(chunk, seg.lang, seg.slow, seg.rate, myToken, onBoundary, {
         cancelBefore: utteranceIndex === 0,
+        langChanged,
+        explicitRate,
       });
+      prevLang = seg.lang;
       utteranceIndex += 1;
       spokenSegments.push({
         lang: seg.lang,

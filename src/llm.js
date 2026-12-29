@@ -4,15 +4,16 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
-import { romanizeKorean } from "./romanize.js?v=19.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=19.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=19.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=20.0.0";
+import { romanizeKorean } from "./romanize.js?v=20.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=20.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=20.0.0";
+import { stripAllEmojis } from "./tts.js?v=20.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=19.0.0";
+} from "./memory.js?v=20.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -207,24 +208,36 @@ function buildSpeechSegments({ coach, coachLang, target, targetLang }) {
 
 function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = "") {
   const isKoToVi = directionId === "ko_to_vi";
-  const correction = normalizeCorrection(rawObj && rawObj.correction, directionId);
-  const rawCoach = stripMemoryTags((rawObj && (rawObj.coach || rawObj.explanation || rawObj.feedback)) || "");
+  const rawCorr = normalizeCorrection(rawObj && rawObj.correction, directionId);
+  const correction = rawCorr
+    ? {
+        ...rawCorr,
+        original: stripAllEmojis(rawCorr.original || ""),
+        natural: stripAllEmojis(rawCorr.natural || ""),
+        tip_vi: rawCorr.tip_vi ? stripAllEmojis(rawCorr.tip_vi) : rawCorr.tip_vi,
+        tip_ko: rawCorr.tip_ko ? stripAllEmojis(rawCorr.tip_ko) : rawCorr.tip_ko,
+      }
+    : null;
+  // ★ 화면 + TTS 어디에도 이모지가 절대 나오지 않도록 100% 제거!
+  const rawCoach = stripAllEmojis(
+    stripMemoryTags((rawObj && (rawObj.coach || rawObj.explanation || rawObj.feedback)) || "")
+  );
   const nextTurnExpect =
     rawObj && (rawObj.next_turn_expect === "native" || rawObj.next_turn_expect === "target")
       ? rawObj.next_turn_expect
       : "target";
 
   if (isKoToVi) {
-    const target = stripMemoryTags((rawObj && rawObj.vi) || fallbackText || "");
-    // ★ 한국어 뜻/코칭에도 받침 조사 규칙 후처리 검증 적용 ("기분는" -> "기분은")
-    const translation = fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || ""));
-    const rawPron = stripMemoryTags((rawObj && (rawObj.vi_pron_ko || rawObj.pron)) || "");
+    const target = stripAllEmojis(stripMemoryTags((rawObj && rawObj.vi) || fallbackText || ""));
+    // ★ 한국어 뜻/코칭에도 받침 조사 규칙 후처리 검증 + 이모지 100% 제거
+    const translation = stripAllEmojis(fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || "")));
+    const rawPron = stripAllEmojis(stripMemoryTags((rawObj && (rawObj.vi_pron_ko || rawObj.pron)) || ""));
     // ★ kr-vn-tutor 북부 하노이 음차 엔진 우선 사용(라틴 문자 섞임/오표기 방지 + 6성조 칩과 100% 일관성 유지)
     const hanoiPron = viPhraseToHanoiHangul(target);
     const hasLatin = /[A-Za-zÀ-ỹđĐ]/.test(rawPron);
     const isPlaceholder = !rawPron || hasLatin || /하노이\s*북부\s*기준|한글\s*음차/i.test(rawPron);
     const pron = hanoiPron || (isPlaceholder ? "" : rawPron);
-    const coach = fixKoreanParticles(rawCoach || "");
+    const coach = stripAllEmojis(fixKoreanParticles(rawCoach || ""));
     const speechSegments = buildSpeechSegments({
       coach,
       coachLang: "ko-KR",
@@ -249,13 +262,13 @@ function normalizeTeacherReply(rawObj, directionId = "vi_to_ko", fallbackText = 
   }
 
   // vi_to_ko (지연 선생님: 설명=베트남어, 연습=한국어)
-  // ★ 생성 후 한국어 조사(은/는·이/가·을/를·와/과) 받침 규칙 1단 후처리 검증!
-  const target = fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || fallbackText || ""));
-  const translation = stripMemoryTags((rawObj && rawObj.vi) || "");
-  const rawRoman = stripMemoryTags((rawObj && rawObj.roman) || "");
+  // ★ 생성 후 한국어 조사(은/는·이/가·을/를·와/과) 받침 규칙 1단 후처리 검증 + 이모지 100% 제거!
+  const target = stripAllEmojis(fixKoreanParticles(stripMemoryTags((rawObj && rawObj.ko) || fallbackText || "")));
+  const translation = stripAllEmojis(stripMemoryTags((rawObj && rawObj.vi) || ""));
+  const rawRoman = stripAllEmojis(stripMemoryTags((rawObj && rawObj.roman) || ""));
   const isPlaceholder = !rawRoman || /eum-jeol-da-ni|lo-ma-ja|로마자|음절/i.test(rawRoman);
   const pron = isPlaceholder ? romanizeKorean(target) : rawRoman;
-  const coach = rawCoach || "";
+  const coach = stripAllEmojis(rawCoach || "");
   const speechSegments = buildSpeechSegments({
     coach,
     coachLang: "vi-VN",
@@ -420,7 +433,7 @@ export function buildSafeParseFallbackReply(directionId = "vi_to_ko") {
     const target = "Bạn nói lại một lần nữa nhé?";
     return normalizeTeacherReply(
       {
-        coach: "앗, 방금 선생님 대답이 살짝 꼬였어요! 😅 괜찮아요, 한 번만 다시 말씀해 주시겠어요?",
+        coach: "앗, 방금 선생님 대답이 살짝 꼬였어요! 괜찮아요, 한 번만 다시 말씀해 주시겠어요?",
         vi: target,
         ko: "한 번만 다시 말해 주시겠어요?",
         next_turn_expect: "target",
@@ -432,7 +445,7 @@ export function buildSafeParseFallbackReply(directionId = "vi_to_ko") {
   const target = "다시 한 번 편하게 말해 볼까요?";
   return normalizeTeacherReply(
     {
-      coach: "Ôi, vừa rồi câu trả lời của cô bị lỗi nhỏ một chút! 😅 Bạn thử nói lại một lần nữa nhé!",
+      coach: "Ôi, vừa rồi câu trả lời của cô bị lỗi nhỏ một chút! Bạn thử nói lại một lần nữa nhé!",
       ko: target,
       vi: "Mình thử nói lại một lần nữa thật thoải mái nhé?",
       roman: romanizeKorean(target),
@@ -928,8 +941,8 @@ export async function requestTeacherReply({
     ) {
       exchangeCue =
         directionId === "ko_to_vi"
-          ? "\n[★언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 자연스러운 한국어로만 쓰고(베트남어 문장 섞기 금지!), 끝에 진짜 궁금한 베트남 친구처럼 방금 대화와 관련된 베트남어 단어 1개나 일상 상황을 들어 '참, 그런데 베트남어 「trời đẹp quá」처럼 날씨가 정말 좋을 때 한국 친구들끼리는 보통 뭐라고 말해요? 저도 한국어 배우고 싶어요! 😊'처럼 수다 톤으로 가볍게 되물어 주세요(한국어 단어를 한국어로 뭐라고 하냐고 묻는 모순 금지! 시험·퀴즈 느낌 절대 금지!)."
-          : "\n[★언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 자연스러운 베트남어로만 쓰고(한국어 문장 섞기 금지, 물어볼 한국어 단어 1개만 「단어」로 인용!), 끝에 진짜 궁금한 한국 친구처럼 방금 대화와 관련된 한국어 단어 1개를 들어 'À mà từ 「쌀국수」 trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá! 😊'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!).";
+          ? "\n[언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 순수 한국어로만 쓰고(베트남어 섞기 금지, 이모지 절대 금지!), 끝에 진짜 궁금한 베트남 친구처럼 방금 대화와 관련된 일상 상황을 들어 '참, 그런데 이렇게 날씨가 딱 좋을 때 한국 친구들끼리는 보통 뭐라고 해요? 저도 한국어 배우고 싶어요!'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!)."
+          : "\n[언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 순수 베트남어로만 쓰고(한국어 문장 섞기 금지, 이모지 절대 금지!), 끝에 진짜 궁금한 한국 친구처럼 방금 대화와 관련된 표현을 들어 'À mà câu này trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá!'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!).";
     }
     const guidedBlock = buildGuidedPromptBlock(guidedContext, directionId);
 
@@ -944,21 +957,26 @@ export async function requestTeacherReply({
       exchangeCue,
     ].join("");
 
-    const inlineTurnNotes = [];
+    const inlineTurnNotes = [
+      "이모지 절대 금지(0개, 그림문자 절대 출력 금지)",
+      directionId === "ko_to_vi"
+        ? "coach는 100% 순수 한국어로만(베트남어는 vi 필드에만)"
+        : "coach는 100% 순수 베트남어로만(한국어는 ko 필드에만)",
+    ];
     if (ageGroup && ageGroup.id === "toddler") {
       inlineTurnNotes.push(
-        "연령=유아(3~6세 놀이 말투: coach에 반드시 '우와~/멍멍!/반짝반짝/짝짝짝!' 같은 귀여운 의성어 1개 이상 + 아주 짧은 1~2문장 폭풍 칭찬! 이모지는 문장 중간 금지, 맨 끝에만 1~2개!)"
+        "연령=유아(3~6세 놀이 말투: coach에 '우와, 멍멍, 반짝반짝, 짝짝짝!' 같은 귀여운 의성어 + 아주 짧은 1~2문장 폭풍 칭찬, 이모지 0개!)"
       );
     } else if (ageGroup && ageGroup.id === "child") {
-      inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어 + 쉬운 짧은 문장, 이모지는 문장 맨 끝에만)");
+      inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어 + 쉬운 짧은 문장, 이모지 0개)");
     } else if (ageGroup && ageGroup.id === "adult") {
-      inlineTurnNotes.push("연령=성인(따뜻하고 차분한 어른 수다 톤, 유아용 의성어 금지, 이모지는 문장 맨 끝에만)");
+      inlineTurnNotes.push("연령=성인(따뜻하고 차분한 어른 수다 톤, 유아용 의성어 금지, 이모지 0개)");
     }
     if (exchangeCue) {
       inlineTurnNotes.push(
         directionId === "ko_to_vi"
-          ? "★되묻기 턴: coach는 100% 자연스러운 한국어로만 쓰고, 끝에 방금 주제와 관련된 베트남어 단어/상황을 들어 한국 표현 1가지를 친구처럼 가볍게 되묻기(예: '참, 그런데 베트남어 「trời đẹp quá」처럼 날씨가 딱 좋을 때 한국 친구들끼리는 보통 뭐라고 해요? 저도 한국어 배우고 싶어요! 😊')"
-          : "★되묻기 턴: coach는 100% 자연스러운 베트남어로만 쓰고, 끝에 방금 주제와 관련된 한국어 단어 1개를 들어 베트남어 표현을 친구처럼 가볍게 되묻기(예: 'À mà từ 「쌀국수」 trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá! 😊')"
+          ? "되묻기 턴: coach(100% 한국어) 끝에 방금 주제와 관련된 한국어 일상 표현을 친구처럼 가볍게 되묻기(이모지 0개)"
+          : "되묻기 턴: coach(100% 베트남어) 끝에 방금 주제와 관련된 베트남어 일상 표현을 친구처럼 가볍게 되묻기(이모지 0개)"
       );
     }
     const questionForWorker = inlineTurnNotes.length
