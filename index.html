@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=5.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=6.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -112,9 +112,9 @@
     </footer>
   </section>
 
-  <!-- ================= 2. 영상통화 화면 (모바일 세로 전체화면) ================= -->
+  <!-- ================= 2. 몰입형 FaceTime 영상통화 화면 (모바일 세로 전체화면) ================= -->
   <section id="call-screen" class="call-screen hidden" aria-label="Video Call">
-    <!-- 상단: 선생님 영상 프레임 -->
+    <!-- 전체화면 배경: 선생님 영상 스테이지 (3D RPM 또는 일러스트가 화면 전체를 채움) -->
     <div id="video-stage" class="video-stage" data-state="idle">
       <img id="teacher-avatar" src="./assets/teacher_idle.jpg" alt="Cô Jiyeon · 지연 선생님" class="teacher-avatar" />
       <!-- 3D 선생님 캔버스 (3D 토글 선택 시에만 활성화 — 기본 숨김) -->
@@ -123,122 +123,147 @@
       <div class="video-scrim-top" aria-hidden="true"></div>
       <div class="video-scrim-bottom" aria-hidden="true"></div>
 
-      <!-- 상단 통화 바 -->
-      <div class="call-topbar">
-        <div class="call-top-left">
-          <button id="btn-back-home" type="button" class="glass-ico-btn" aria-label="주제 목록으로">←</button>
-          <span id="call-topic-pill" class="glass-pill">👋 인사 · 소개</span>
-          <span id="call-timer" class="call-timer">00:00</span>
-        </div>
-        <div class="call-top-right">
-          <select id="call-level-select" class="glass-select" aria-label="통화 중 레벨 변경" title="레벨 변경 · Đổi trình độ"></select>
-          <span id="call-mode-badge" class="mode-mini">Demo</span>
-          <button id="btn-toggle-vi" type="button" class="glass-pill toggle-vi" title="베트남어 뜻 표시/숨기기">VN</button>
-          <button id="btn-history" type="button" class="glass-ico-btn" title="대화 기록 · Lịch sử" aria-label="대화 기록">💬</button>
-        </div>
-      </div>
-
-      <!-- 통화 화면 상단 아바타 토글: [일러스트] ⟷ [3D] (기본 = 일러스트) -->
-      <div id="avatar-mode-toggle" class="avatar-mode-toggle" role="tablist" aria-label="선생님 화면 모드">
-        <button type="button" class="avatar-mode-btn is-active" data-avatar-mode="illust" role="tab" aria-selected="true">일러스트</button>
-        <button type="button" class="avatar-mode-btn" data-avatar-mode="3d" role="tab" aria-selected="false">3D</button>
-      </div>
-
-      <!-- 상태 연출 배지 (대기 / 듣는중 / 잠시만요 / 말하는중) -->
-      <div id="state-pill" class="state-pill" data-state="idle" aria-live="polite">
-        <span class="state-dot" aria-hidden="true"></span>
-        <span id="state-pill-text">Sẵn sàng · 대기 중</span>
-        <span class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      </div>
-    </div>
-
-    <!-- 중단: 선생님 말 자막 카드 (한글 + 로마자 + VN 뜻 + 듣기/천천히) -->
-    <div class="dialogue-pane">
-      <div id="call-notice" class="call-notice hidden" role="status"></div>
-
-      <!-- 입문/초급1 전용 가이드 모드 배너 (초급2/중급에선 자동 숨김) -->
-      <div id="guided-bar" class="guided-bar hidden" role="region" aria-label="가이드 모드 진행">
-        <div class="guided-bar-left">
-          <span id="guided-step-badge" class="guided-step-badge">① 따라 말하기</span>
-          <span id="guided-counter" class="guided-counter">1 / 5</span>
-        </div>
-        <button id="btn-guided-next" type="button" class="guided-next-btn">다음 문장 ⏭️</button>
-      </div>
-
-      <article id="teacher-speech-card" class="teacher-card" aria-live="polite">
-        <div class="teacher-card-head">
-          <span id="call-teacher-name" class="teacher-name">Cô Jiyeon · 지연 선생님</span>
-          <div class="audio-btns">
-            <select id="call-speed-select" class="mini-speed-select" aria-label="말하기 속도 선택" title="말하기 속도 조절 · Tốc độ nói"></select>
-            <button id="btn-listen" type="button" class="mini-audio-btn">🔊 <small>듣기</small></button>
-            <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 <small>천천히</small></button>
+      <!-- 상단 반투명 오버레이 바: 선생님 이름 · 통화시간 · 🔴 Live 배지 · 컨트롤 -->
+      <header class="call-top-overlay">
+        <div class="call-topbar">
+          <div class="call-top-left">
+            <button id="btn-back-home" type="button" class="glass-ico-btn" aria-label="주제 목록으로">←</button>
+            <div class="call-caller-meta">
+              <span id="call-topbar-name" class="call-topbar-name">Cô Jiyeon · 지연 선생님</span>
+              <div class="call-meta-sub">
+                <span id="call-mode-badge" class="mode-mini">Demo</span>
+                <span id="call-timer" class="call-timer">00:00</span>
+              </div>
+            </div>
+          </div>
+          <div class="call-top-right">
+            <select id="call-level-select" class="glass-select" aria-label="통화 중 레벨 변경" title="레벨 변경 · Đổi trình độ"></select>
+            <button id="btn-toggle-vi" type="button" class="glass-pill toggle-vi" title="베트남어 뜻 표시/숨기기">VN</button>
+            <button id="btn-history" type="button" class="glass-ico-btn" title="대화 기록 · Lịch sử" aria-label="대화 기록">💬</button>
           </div>
         </div>
-        <div id="t-ko" class="t-ko">안녕하세요!</div>
-        <!-- 한→베 전용 6성조 단어별 분해 바 (kr-vn-tutor 6성조 로직 복사 · 단어 탭하면 발음 재생) -->
-        <div id="t-tones" class="tone-strip hidden" aria-label="베트남어 6성조 분해"></div>
-        <div id="t-roman" class="t-roman">an-nyeong-ha-se-yo!</div>
-        <div id="t-vi" class="t-vi">Xin chào!</div>
-        <div id="t-correction" class="t-correction hidden"></div>
-      </article>
 
-      <!-- 입문/초급1 가이드 모드: 따라 말하기 안내 / 단어 1개 퀴즈 보기 -->
-      <div id="guided-action-area" class="guided-action-area hidden" aria-live="polite"></div>
+        <div class="call-subbar">
+          <div class="call-sub-left">
+            <span id="call-topic-pill" class="glass-pill topic-pill-mini">👋 인사 · 소개</span>
+            <div id="state-pill" class="state-pill" data-state="idle" aria-live="polite">
+              <span class="state-dot" aria-hidden="true"></span>
+              <span id="state-pill-text">Sẵn sàng · 대기 중</span>
+              <span class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            </div>
+          </div>
 
-      <!-- 초보용 시작 대답 힌트 (자유대화 첫 턴에만 가볍게 표시) -->
-      <div id="starter-hints" class="starter-hints hidden"></div>
-
-      <!-- 내가 말한 내용 실시간 에코 -->
-      <div id="user-echo" class="user-echo hidden" aria-live="polite"></div>
-
-      <!-- 키보드 폴백 입력바 (미지원 브라우저 / 조용한 곳) -->
-      <div id="text-input-bar" class="text-input-bar hidden">
-        <form id="text-input-form" class="text-input-form">
-          <input id="text-input" type="text" placeholder="한국어로 입력해 보세요 (예: 안녕하세요)" autocomplete="off" />
-          <button type="submit" class="send-btn">전송</button>
-        </form>
-      </div>
+          <!-- 아바타 토글: [일러스트] ⟷ [3D] (기본 = 일러스트) -->
+          <div id="avatar-mode-toggle" class="avatar-mode-toggle" role="tablist" aria-label="선생님 화면 모드">
+            <button type="button" class="avatar-mode-btn is-active" data-avatar-mode="illust" role="tab" aria-selected="true">일러스트</button>
+            <button type="button" class="avatar-mode-btn" data-avatar-mode="3d" role="tab" aria-selected="false">3D</button>
+          </div>
+        </div>
+      </header>
     </div>
 
-    <!-- 하단: 큰 마이크/통화 컨트롤 독 -->
-    <footer class="call-dock">
-      <!-- iOS/모바일 마이크 문제 시 바로 보이는 원터치 복구 바 (평소 숨김) -->
-      <div id="mic-diag-bar" class="mic-diag-bar hidden" role="status">
-        <div id="mic-diag-msg" class="mic-diag-msg"></div>
-        <div class="mic-diag-actions">
-          <button id="btn-mic-unlock" type="button" class="diag-btn primary">🔓 마이크 권한 깨우기</button>
-          <button id="btn-mic-dictation" type="button" class="diag-btn">⌨️ 키보드 🎤로 말하기</button>
+    <!-- 하단 반투명 오버레이 스택: 실시간 통화 자막 + 가이드 플로팅 필 + 통화 컨트롤 독 -->
+    <div class="call-bottom-overlay">
+      <!-- 자막(캡션) + 가이드 모드 플로팅 컨트롤 영역 -->
+      <div class="dialogue-pane">
+        <div id="call-notice" class="call-notice hidden" role="status"></div>
+
+        <!-- 내가 말한 내용 실시간 에코 -->
+        <div id="user-echo" class="user-echo hidden" aria-live="polite"></div>
+
+        <!-- 입문/초급1 전용 가이드 모드 플로팅 바 (초급2/중급에선 자동 숨김) -->
+        <div id="guided-bar" class="guided-bar hidden" role="region" aria-label="가이드 모드 진행">
+          <div class="guided-bar-left">
+            <span id="guided-step-badge" class="guided-step-badge">① 따라 말하기</span>
+            <span id="guided-counter" class="guided-counter">1 / 5</span>
+          </div>
+          <button id="btn-guided-next" type="button" class="guided-next-btn">다음 문장 ⏭️</button>
+        </div>
+
+        <!-- 실시간 영상통화 자막 카드 (한글 + 로마자 + VN 뜻 + 듣기/천천히) -->
+        <article id="teacher-speech-card" class="teacher-card" aria-live="polite">
+          <div class="teacher-card-head">
+            <span id="call-teacher-name" class="teacher-name">Cô Jiyeon · 지연 선생님</span>
+            <div class="audio-btns">
+              <select id="call-speed-select" class="mini-speed-select" aria-label="말하기 속도 선택" title="말하기 속도 조절 · Tốc độ nói"></select>
+              <button id="btn-listen" type="button" class="mini-audio-btn">🔊 <small>듣기</small></button>
+              <button id="btn-slow" type="button" class="mini-audio-btn subtle">🐢 <small>천천히</small></button>
+            </div>
+          </div>
+          <div id="t-ko" class="t-ko">안녕하세요!</div>
+          <!-- 한→베 전용 6성조 단어별 분해 바 (단어 탭하면 발음 재생) -->
+          <div id="t-tones" class="tone-strip hidden" aria-label="베트남어 6성조 분해"></div>
+          <div id="t-roman" class="t-roman">an-nyeong-ha-se-yo!</div>
+          <div id="t-vi" class="t-vi">Xin chào!</div>
+          <div id="t-correction" class="t-correction hidden"></div>
+        </article>
+
+        <!-- 입문/초급1 가이드 모드: 따라 말하기 / 단어 1개 퀴즈 플로팅 필 -->
+        <div id="guided-action-area" class="guided-action-area hidden" aria-live="polite"></div>
+
+        <!-- 초보용 시작 대답 힌트 (자유대화 첫 턴에만 가볍게 표시) -->
+        <div id="starter-hints" class="starter-hints hidden"></div>
+
+        <!-- 키보드 폴백 입력바 (미지원 브라우저 / 조용한 곳) -->
+        <div id="text-input-bar" class="text-input-bar hidden">
+          <form id="text-input-form" class="text-input-form">
+            <input id="text-input" type="text" placeholder="한국어로 입력해 보세요 (예: 안녕하세요)" autocomplete="off" />
+            <button type="submit" class="send-btn">전송</button>
+          </form>
         </div>
       </div>
 
-      <div class="dock-controls">
-        <button id="btn-keyboard" type="button" class="dock-side-btn" title="키보드로 말하기 · Nhập chữ" aria-label="키보드 입력">
-          ⌨️
-        </button>
+      <!-- 하단 중앙: FaceTime 스타일 큰 마이크 + 통화 종료(X) + 우하단 Self-view 마이크 레벨 PiP -->
+      <footer class="call-dock">
+        <!-- iOS/모바일 마이크 문제 시 바로 보이는 원터치 복구 바 (평소 숨김) -->
+        <div id="mic-diag-bar" class="mic-diag-bar hidden" role="status">
+          <div id="mic-diag-msg" class="mic-diag-msg"></div>
+          <div class="mic-diag-actions">
+            <button id="btn-mic-unlock" type="button" class="diag-btn primary">🔓 마이크 권한 깨우기</button>
+            <button id="btn-mic-dictation" type="button" class="diag-btn">⌨️ 키보드 🎤로 말하기</button>
+          </div>
+        </div>
 
-        <button id="btn-mic" type="button" class="mic-call-btn" aria-pressed="false" aria-label="마이크로 한국어 말하기">
-          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="22"/>
-          </svg>
-        </button>
+        <div class="dock-stage-row">
+          <div class="dock-controls">
+            <button id="btn-keyboard" type="button" class="dock-side-btn" title="키보드로 말하기 · Nhập chữ" aria-label="키보드 입력">
+              ⌨️
+            </button>
 
-        <button id="btn-end-call" type="button" class="dock-end-btn" title="통화 종료 · Kết thúc" aria-label="통화 종료">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
-            <line x1="23" y1="1" x2="1" y2="23"/>
-          </svg>
-        </button>
-      </div>
-      <div class="mic-meta-row">
-        <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
-        <button id="btn-auto-listen" type="button" class="auto-listen-pill" aria-pressed="false" title="선생님이 말 끝나면 자동으로 다시 듣기">
-          🔄 자동듣기
-        </button>
-      </div>
-      <p class="dock-privacy">🔒 Chỉ nhận diện trực tiếp rồi hủy ngay, không lưu file · 음성은 실시간 인식 후 즉시 폐기되며 저장하지 않습니다.</p>
-    </footer>
+            <button id="btn-mic" type="button" class="mic-call-btn" aria-pressed="false" aria-label="마이크로 한국어 말하기">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </button>
+
+            <button id="btn-end-call" type="button" class="dock-end-btn" title="통화 종료 · Kết thúc" aria-label="통화 종료">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- 우하단 미니 Self-view PiP: 프라이버시상 카메라 OFF · 내 마이크 파형 레벨만 표시 -->
+          <div id="self-mic-pip" class="self-mic-pip" data-active="0" title="내 마이크 입력 레벨 (카메라 OFF · 프라이버시 보호)" aria-label="내 마이크 레벨">
+            <span class="pip-badge">나 · 🎤</span>
+            <div class="pip-eq" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i>
+            </div>
+          </div>
+        </div>
+
+        <div class="mic-meta-row">
+          <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
+          <button id="btn-auto-listen" type="button" class="auto-listen-pill" aria-pressed="false" title="선생님이 말 끝나면 자동으로 다시 듣기">
+            🔄 자동듣기
+          </button>
+        </div>
+        <p class="dock-privacy">🔒 카메라 OFF · 음성은 실시간 인식 후 즉시 폐기 (저장 안 함)</p>
+      </footer>
+    </div>
   </section>
 
   <!-- ================= 대화 기록 모달 ================= -->
@@ -290,6 +315,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=5.0.0"></script>
+  <script type="module" src="./src/main.js?v=6.0.0"></script>
 </body>
 </html>

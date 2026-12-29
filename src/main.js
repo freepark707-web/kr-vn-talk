@@ -460,6 +460,12 @@ function setTeacherState(nextState) {
   const micLabel = $("mic-label");
 
   if (stage) stage.dataset.state = nextState;
+  const selfPip = $("self-mic-pip");
+  if (selfPip) {
+    const isListening = nextState === "listening";
+    selfPip.dataset.active = isListening ? "1" : "0";
+    if (!isListening) selfPip.style.setProperty("--pip-lvl", "0");
+  }
   if (img) {
     const src = dirCfg.teacher.avatars[nextState] || dirCfg.teacher.avatars.idle;
     if (img.getAttribute("src") !== src) img.setAttribute("src", src);
@@ -532,7 +538,7 @@ function updateProxyBadge() {
     homeBadge.classList.toggle("is-live", hasProxy);
   }
   if (callBadge) {
-    callBadge.textContent = hasProxy ? "AI Live" : "Demo";
+    callBadge.textContent = hasProxy ? "🔴 Live" : "Demo";
     callBadge.classList.toggle("is-live", hasProxy);
   }
 }
@@ -571,6 +577,7 @@ function renderDirectionUi() {
       `${escapeHtml(dirCfg.heroDescTop)}<br /><span>${escapeHtml(dirCfg.heroDescSub)}</span>`;
   }
   if ($("call-teacher-name")) $("call-teacher-name").textContent = dirCfg.teacher.displayName;
+  if ($("call-topbar-name")) $("call-topbar-name").textContent = dirCfg.teacher.displayName;
   if ($("text-input")) $("text-input").setAttribute("placeholder", dirCfg.inputPlaceholder);
 
   syncTransToggleButton();
@@ -1191,7 +1198,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=3.0.0");
+      const mod = await import("./teacher_3d.js?v=4.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1579,6 +1586,10 @@ function initRecognizer() {
     },
     onSpeechDetected: () => {
       renderUserEcho("목소리 인식 중... · Đang nghe giọng bạn...", true);
+    },
+    onAudioLevel: (lvl) => {
+      const pip = $("self-mic-pip");
+      if (pip) pip.style.setProperty("--pip-lvl", Number(lvl || 0).toFixed(2));
     },
     onInterim: (text) => {
       if (text) appState.consecutiveSttFails = 0;

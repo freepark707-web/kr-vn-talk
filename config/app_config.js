@@ -289,58 +289,65 @@ export const APP_CONFIG = {
   },
 
   // 3D 선생님 모드 설정 (기본 = "illust" 일러스트 · 3D 토글 선택 시에만 지연 로드)
+  // ★ 아바타 GLB 경로 / 비세임 세기 / syllableHz / 표정 on-off 모두 여기서 관리 (꼬룡이 4형제 재사용 대비)
   teacher3d: {
     defaultMode: "illust",
-    modelUrl: "./assets/models/teacher_casual.glb",
-    targetHeight: 1.72,
+    modelUrl: "./assets/models/teacher_rpm.glb",
+    targetHeight: 1.70,
     maxPixelRatio: 2,
-    gestureBlendSpeed: 6.5,
+    gestureBlendSpeed: 6.0,
+    // 몰입형 세로 영상통화 bust 샷 카메라 (상단 바와 하단 자막 사이 중앙에 얼굴·어깨·아늑한 배경 균형 배치)
     camera: {
-      fov: 32,
+      fov: 30,
       x: 0.0,
-      y: 1.40,
-      z: 1.72,
+      y: 1.44,
+      z: 1.56,
       lookAtY: 1.32,
+      // 가로 화면(데스크탑) 미세 보정
+      landscapeZ: 1.52,
+      landscapeLookAtY: 1.35,
     },
-    // 방향별 성인 선생님 복장 컬러 (기존 일러스트 톤과 조화)
+    // 방향별 방 조명/배경 톤 & 레거시 Quaternius 복장 컬러
     outfits: {
       vi_to_ko: {
-        topColor: 0x6f8f7b,     // 지연 선생님: 차분한 세이지 그린 가디건
+        topColor: 0x6f8f7b,
         bottomColor: 0x3b424c,
         hairMain: 0x2b221e,
         hairAccent: 0x3b2f29,
         skinTone: 0xf1ccb0,
+        wallColor: 0xe9dfd0,
+        ambientAccent: 0xfff5e6,
       },
       ko_to_vi: {
-        topColor: 0xb66f53,     // 린 선생님: 따뜻한 테라코타 리넨 블라우스
+        topColor: 0xb66f53,
         bottomColor: 0x3d3834,
         hairMain: 0x221b18,
         hairAccent: 0x332722,
         skinTone: 0xebc2a2,
+        wallColor: 0xede0d1,
+        ambientAccent: 0xfff0dc,
       },
     },
-    // 2D 토카보카식 얼굴·입 오버레이 립싱크 & 표정 설정 (타 아바타·꼬룡이 4형제 재사용 가능)
+    // ★ 3D 비세임(Oculus Visemes + ARKit) 립싱크 & 표정 설정 (타 아바타·꼬룡이 4형제 재사용 가능)
     lipsync: {
       enabled: true,
-      anchorWorldPos: { x: 0.0, y: 1.495, z: 0.105 },
-      referenceWidthM: 0.12,
-      scaleMultiplier: 1.0,
+      mode: "viseme3d", // "viseme3d" (3D 모프타겟) | "overlay2d" (2D SVG 폴백)
+      visemeStrength: 0.90,
+      consonantStrength: 0.68,
       syllableHz: 6.4,
       secondaryHz: 11.8,
       pauseCycleHz: 1.4,
-      boundaryBoost: 0.9,
-      boundaryDecayPerSec: 6.2,
+      boundaryBoost: 0.92,
+      boundaryDecayPerSec: 6.4,
+      expressionsEnabled: true,
+      expressionDurationMs: 2800,
+      blinkEnabled: true,
+      // 2D 폴백용 옵션 (모프타겟 없는 GLB 로드 시 자동 활용)
+      anchorWorldPos: { x: 0.0, y: 1.495, z: 0.105 },
+      referenceWidthM: 0.12,
+      scaleMultiplier: 1.0,
       halfThreshold: 0.24,
       wideThreshold: 0.6,
-      expressionDurationMs: 2800,
-      colors: {
-        lipStroke: "#7f3c36",
-        mouthFill: "#7b2d34",
-        tongueFill: "#eb7c86",
-        teethFill: "#fff9f5",
-        blushFill: "#f48c96",
-        browStroke: "#3b2c25",
-      },
     },
   },
 };

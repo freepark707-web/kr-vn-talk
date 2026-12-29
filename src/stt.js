@@ -169,6 +169,7 @@ function createWhisperRecognizer({
   onConnecting,
   onStart,
   onSpeechDetected,
+  onAudioLevel,
   onInterim,
   onResult,
   onError,
@@ -348,6 +349,9 @@ function createWhisperRecognizer({
               }
               const rms = Math.sqrt(sumSq / buf.length);
               if (rms > peakRms) peakRms = rms;
+              if (typeof onAudioLevel === "function") {
+                onAudioLevel(Math.min(1, rms * 6.5));
+              }
               const now = Date.now();
               const elapsed = now - startedAt;
 
@@ -513,6 +517,7 @@ export function createKoreanRecognizer({
   onConnecting,
   onStart,
   onSpeechDetected,
+  onAudioLevel,
   onInterim,
   onResult,
   onError,
@@ -523,6 +528,7 @@ export function createKoreanRecognizer({
       onConnecting,
       onStart,
       onSpeechDetected,
+      onAudioLevel,
       onInterim,
       onResult,
       onError,
