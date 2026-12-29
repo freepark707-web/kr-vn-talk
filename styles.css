@@ -1594,18 +1594,65 @@ body {
   white-space: nowrap;
 }
 
-/* ==================== 3D 선생님 모드 (토글 선택 시에만 활성) ==================== */
+/* ==================== 3D 선생님 모드 (토글 선택 시에만 활성 · 투명 캔버스 + CSS 보케 방 배경) ==================== */
 .teacher-3d-wrap {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: #e6dac9;
+  overflow: hidden;
+  background: radial-gradient(circle at 30% 25%, #f5ebd9 0%, #dccbb6 58%, #8f7e6d 100%);
+}
+
+.teacher-3d-backdrop {
+  position: absolute;
+  inset: -16px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center 42%;
+  background-repeat: no-repeat;
+  transform: scale(1.06);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.teacher-3d-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 86% 76% at 50% 38%,
+    rgba(255, 248, 236, 0.04) 0%,
+    rgba(32, 24, 18, 0.16) 66%,
+    rgba(16, 12, 9, 0.56) 100%
+  );
+}
+
+.teacher-3d-contact-shadow {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: 82%;
+  height: 36%;
+  transform: translate(-50%, -25%);
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 56%,
+    rgba(36, 25, 16, 0.42) 0%,
+    rgba(36, 25, 16, 0.16) 52%,
+    rgba(36, 25, 16, 0) 100%
+  );
+  filter: blur(14px);
 }
 
 .teacher-3d-canvas {
+  position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   display: block;
+  background: transparent;
 }
 
 .teacher-3d-loading {

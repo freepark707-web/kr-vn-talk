@@ -289,7 +289,7 @@ export const APP_CONFIG = {
   },
 
   // 3D 선생님 모드 설정 (기본 = "illust" 일러스트 · 3D 토글 선택 시에만 지연 로드)
-  // ★ 아바타 GLB 경로 / 비세임 세기 / syllableHz / 표정 on-off 모두 여기서 관리 (꼬룡이 4형제 재사용 대비)
+  // ★ 아바타 GLB 경로 / 조명·노출 / HDRI / 배경 보케 blur / 비세임 / 표정 전부 여기서 관리 (꼬룡이 4형제 재사용 대비)
   teacher3d: {
     defaultMode: "illust",
     modelUrl: "./assets/models/teacher_rpm.glb",
@@ -306,6 +306,55 @@ export const APP_CONFIG = {
       // 가로 화면(데스크탑) 미세 보정
       landscapeZ: 1.52,
       landscapeLookAtY: 1.35,
+    },
+    // ★ 영화급 인물사진 렌더 설정 (아이폰 Safari 60fps 우선 · 꼬룡이 4형제 재사용 가능)
+    render: {
+      toneMapping: "ACESFilmic",
+      exposure: 1.02,
+      maxPixelRatio: 2,
+      // 로컬 CC0 HDRI (Poly Haven Brown Photostudio 02 · 조명/반사 전용, 배경 표시 안 함)
+      hdriUrl: "./assets/env/studio_warm_1k.hdr",
+      envIntensity: 0.72,
+      // 좌측 창문 햇살 방향에 맞춘 3점 인물 조명 + 헤어 림라이트
+      hemiSkyColor: 0xfff6e8,
+      hemiGroundColor: 0x9e8874,
+      hemiIntensity: 0.50,
+      keyLightColor: 0xfff1dc,
+      keyLightIntensity: 1.16,
+      fillLightColor: 0xe8f1ff,
+      fillLightIntensity: 0.54,
+      rimLightColor: 0xffdfb0,
+      rimLightIntensity: 1.62,
+      // 배경 보케 (투명 3D 캔버스 뒤 CSS blur 배경 = GPU DOF 없이 아이폰 인물모드 효과)
+      bgImageUrl: "./assets/bg_room_cozy.jpg",
+      bgBlurPx: 5.5,
+      bgBrightness: 0.96,
+      bgSaturate: 1.06,
+      bgVignetteOpacity: 0.34,
+      bgGradientFallback: "radial-gradient(circle at 30% 25%, #f5ebd9 0%, #dccbb6 58%, #8f7e6d 100%)",
+      // 그라운딩 컨택트 섀도우 & 선택적 데스크탑 DOF 토글 (모바일 기본 off)
+      contactShadowOpacity: 0.36,
+      dofEnabled: false,
+      // 재질 과반사 억제 & 눈 하이라이트 살리기
+      materials: {
+        skinRoughness: 0.68,
+        skinEnvIntensity: 0.64,
+        hairRoughness: 0.50,
+        hairMetalness: 0.05,
+        hairEnvIntensity: 1.15,
+        eyeRoughness: 0.08,
+        eyeEnvIntensity: 1.65,
+        glassesRoughness: 0.24,
+        glassesEnvIntensity: 1.15,
+        outfitRoughness: 0.88,
+        outfitEnvIntensity: 0.42,
+      },
+      // '살아있는' 아이들 모션 강도 (호흡·미세 고개 드리프트·미세 체중이동)
+      aliveIdle: {
+        breathAmp: 1.0,
+        headDriftAmp: 1.0,
+        weightShiftAmp: 1.0,
+      },
     },
     // 방향별 방 조명/배경 톤 & 레거시 Quaternius 복장 컬러
     outfits: {

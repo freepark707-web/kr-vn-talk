@@ -18,6 +18,13 @@
 - **라이선스**: **CC0 1.0 Universal (Public Domain)** — `https://creativecommons.org/publicdomain/zero/1.0/`
 - **사본**: [`assets/models/LICENSE_Quaternius_CC0.txt`](./assets/models/LICENSE_Quaternius_CC0.txt)
 
-## 3. 3D 렌더링 라이브러리
+## 3. HDRI 환경조명 & 배경 보케 자산
+- **HDRI 파일**: [`assets/env/studio_warm_1k.hdr`](./assets/env/studio_warm_1k.hdr) (로컬 번들 · 조명/눈 하이라이트 전용)
+  - **원본**: Poly Haven — *Brown Photostudio 02* (`1k.hdr`, 제작: Sergej Majboroda)
+  - **출처**: `https://polyhaven.com/a/brown_photostudio_02`
+  - **라이선스**: **CC0 1.0 Universal (Public Domain)** — 상업적·비상업적 제한 없이 무료 사용 가능
+- **보케 배경 이미지**: [`assets/bg_room_cozy.jpg`](./assets/bg_room_cozy.jpg) (본 프로젝트 전용 생성 오리지널 배경 이미지, 저작권 이슈 없음)
+
+## 4. 3D 렌더링 라이브러리
 - **라이브러리**: Three.js (`v0.170.0`, ES Module CDN `unpkg.com/three@0.170.0`, 3D 모드 선택 시에만 지연 로드)
 - **라이선스**: **MIT License** (`https://github.com/mrdoob/three.js`)
