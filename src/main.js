@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=17.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,7 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=16.0.0";
+} from "./tts.js?v=17.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -26,25 +26,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=16.0.0";
+} from "./stt.js?v=17.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=16.0.0";
-import { romanizeKorean } from "./romanize.js?v=16.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=16.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=16.0.0";
+} from "./llm.js?v=17.0.0";
+import { romanizeKorean } from "./romanize.js?v=17.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=17.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=17.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=16.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=16.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=16.0.0";
+} from "./memory.js?v=17.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=17.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=17.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -83,9 +83,38 @@ const appState = {
   avatarMode: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.defaultMode) || "illust",
   preferredMainView: (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self",
   mainView: "teacher", // "self" (내 카메라 메인·선생님 PiP) | "teacher" (선생님 메인·내 PiP)
-  expectedTurnLang: "target", // "target" (따라하기/연습 턴) | "native" (질문/자유 턴)
+  expectedTurnLang: "target", // "target" (가볍게 따라 말하기) | "native" (질문/자유 수다)
   webSpeechManualLang: null,  // Android/PC Web Speech 1-언어 제한 수동 전환용 ("target" | "native" | null)
   lastSpokenSegments: [],
+  sessionLearned: [],         // 이번 통화에서 자연스럽게 만난 표현들 (세션 끝 힐링 마무리 인사 전용)
+  sessionUserTurns: 0,
+};
+
+const CURIOSITY_PROMPTS = {
+  vi_to_ko: {
+    pillLabel: "💬 Cái này nói sao? · 뭐예요?",
+    trayTitle: "💬 Tò mò từ nào cứ hỏi cô nhé · 궁금한 말을 물어보세요!",
+    customLabel: "✍️ 직접 물어보기 (Tiếng Hàn nói sao...)",
+    customPrefix: "Cái này tiếng Hàn nói sao ạ: ",
+    chips: [
+      { label: "😋 '맛있어요'는 한국어로 뭐예요?", text: "'Ngon quá' tiếng Hàn nói sao ạ?" },
+      { label: "🙏 '고마워요'는 어떻게 말해요?", text: "'Cảm ơn' tiếng Hàn nói thế nào cho dễ thương ạ?" },
+      { label: "☕ 커피 주문할 때 뭐라고 해요?", text: "Muốn gọi cà phê bằng tiếng Hàn thì nói sao cô?" },
+      { label: "😮‍💨 오늘 좀 피곤해요...", text: "Hôm nay mình hơi mệt một chút cô ơi." },
+    ],
+  },
+  ko_to_vi: {
+    pillLabel: "💬 이건 뭐예요?",
+    trayTitle: "💬 궁금한 말을 편하게 물어보세요! (강요·퀴즈 없어요)",
+    customLabel: "✍️ 직접 물어보기 (이거 베트남어로 뭐예요?)",
+    customPrefix: "베트남어로 뭐예요? ",
+    chips: [
+      { label: "😋 '맛있어요' 베트남어로 뭐예요?", text: "맛있어요는 베트남어로 뭐예요?" },
+      { label: "🙏 '고마워요' 어떻게 말해요?", text: "고마워요는 베트남어로 어떻게 말해요?" },
+      { label: "☕ 아이스 커피 주세요는 뭐예요?", text: "아이스 커피 한 잔 주세요는 베트남어로 뭐예요?" },
+      { label: "😮‍💨 오늘 좀 피곤해요...", text: "선생님, 오늘 좀 피곤해요." },
+    ],
+  },
 };
 
 const FALLBACK_GUIDED_VI_TO_KO = [
@@ -434,6 +463,8 @@ function loadSavedLevelId(dirId = appState.directionId) {
   try {
     const saved = localStorage.getItem(dirCfg.levelStorageKey);
     if (saved && APP_CONFIG.levels.items.some((lv) => lv.id === saved)) return saved;
+    // ★ 구 4단계 레벨(beginner1/beginner2/intermediate) -> 새 2단계('beginner')로 안전 마이그레이션
+    if (saved === "beginner1" || saved === "beginner2" || saved === "intermediate") return "beginner";
   } catch (_e) { /* ignore */ }
   return APP_CONFIG.levels.defaultId;
 }
@@ -636,6 +667,113 @@ function updateReviewBadge() {
   badge.classList.toggle("hidden", count === 0);
 }
 
+function renderCuriosityUi() {
+  const cfg = CURIOSITY_PROMPTS[appState.directionId] || CURIOSITY_PROMPTS.vi_to_ko;
+  const pill = $("btn-curiosity-ask");
+  const title = $("curiosity-tray-title");
+  const wrap = $("curiosity-chips");
+  if (pill) pill.textContent = cfg.pillLabel;
+  if (title) title.textContent = cfg.trayTitle;
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  cfg.chips.forEach((item) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "curiosity-chip";
+    b.textContent = item.label;
+    b.addEventListener("click", () => {
+      if (appState.busy) return;
+      hideCuriosityTray();
+      primeTtsInGesture();
+      if (recognizer && typeof recognizer.warmAudioSession === "function") {
+        recognizer.warmAudioSession();
+      }
+      handleUserUtterance(item.text);
+    });
+    wrap.appendChild(b);
+  });
+  const customBtn = document.createElement("button");
+  customBtn.type = "button";
+  customBtn.className = "curiosity-chip is-custom";
+  customBtn.textContent = cfg.customLabel;
+  customBtn.addEventListener("click", () => {
+    hideCuriosityTray();
+    const bar = $("text-input-bar");
+    const inp = $("text-input");
+    if (bar) bar.classList.remove("hidden");
+    if (inp) {
+      inp.value = cfg.customPrefix;
+      inp.focus();
+      try {
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      } catch (_e) { /* ignore */ }
+    }
+  });
+  wrap.appendChild(customBtn);
+}
+
+function hideCuriosityTray() {
+  const tray = $("curiosity-tray");
+  const pill = $("btn-curiosity-ask");
+  if (tray) tray.classList.add("hidden");
+  if (pill) pill.classList.remove("is-open");
+}
+
+function toggleCuriosityTray() {
+  const tray = $("curiosity-tray");
+  const pill = $("btn-curiosity-ask");
+  if (!tray) return;
+  const willOpen = tray.classList.contains("hidden");
+  if (willOpen) {
+    renderCuriosityUi();
+    tray.classList.remove("hidden");
+    if (pill) pill.classList.add("is-open");
+  } else {
+    hideCuriosityTray();
+  }
+}
+
+function recordSessionLearned(reply, memPayload) {
+  const addItem = (txt) => {
+    const clean = String(txt || "").trim();
+    if (!clean || clean.length < 2) return;
+    if (!appState.sessionLearned.includes(clean)) {
+      appState.sessionLearned.push(clean);
+    }
+  };
+  if (memPayload && Array.isArray(memPayload.learned)) {
+    memPayload.learned.forEach(addItem);
+  }
+  if (reply && reply.target) {
+    addItem(reply.target);
+  }
+}
+
+function showSessionFarewell() {
+  const card = $("session-farewell-card");
+  const titleEl = $("farewell-title");
+  const subEl = $("farewell-sub");
+  if (!card || !titleEl || !subEl) return;
+  if (appState.sessionUserTurns <= 0) {
+    card.classList.add("hidden");
+    return;
+  }
+  const n = appState.sessionLearned.length;
+  const isKoToVi = appState.directionId === "ko_to_vi";
+  if (n > 0) {
+    titleEl.textContent = isKoToVi
+      ? `오늘 ${n}개 배웠어요! 또 놀러와요 😊`
+      : `오늘 ${n}개 표현을 만났어요! 또 놀러와요 😊`;
+    subEl.textContent = isKoToVi
+      ? `천천히 정말 잘하고 있어요 · Hôm nay bạn đã biết thêm ${n} cách nói mới rồi!`
+      : `Hôm nay bạn đã biết thêm ${n} biểu đạt tiếng Hàn mới rồi! Rảnh lại ghé chơi với cô nhé.`;
+  } else {
+    titleEl.textContent = "오늘도 편하게 수다 떨어줘서 고마워요! 😊";
+    subEl.textContent = "Cảm ơn bạn đã trò chuyện cùng cô hôm nay! Lần sau lại ghé chơi nhé.";
+  }
+  card.classList.remove("hidden");
+}
+
 function renderDirectionUi() {
   const dirCfg = getDirectionConfig();
   const level = getLevelConfig();
@@ -664,6 +802,8 @@ function renderDirectionUi() {
   if ($("text-input")) $("text-input").setAttribute("placeholder", dirCfg.inputPlaceholder);
 
   syncTransToggleButton();
+  renderCuriosityUi();
+  hideCuriosityTray();
   renderTopicCards();
 }
 
@@ -1382,7 +1522,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=16.0.0");
+      const mod = await import("./teacher_3d.js?v=17.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1447,7 +1587,11 @@ function startCall(topic) {
   }
   appState.activeTopic = topic;
   appState.messages = [];
+  appState.sessionLearned = [];
+  appState.sessionUserTurns = 0;
   appState.busy = false;
+  if ($("session-farewell-card")) $("session-farewell-card").classList.add("hidden");
+  hideCuriosityTray();
   appState.preferredMainView = (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self";
   syncVideoViewLayout();
   appState.memoryProfile = recordTopicVisit(topic, appState.activeLevelId, appState.directionId);
@@ -1467,34 +1611,45 @@ function startCall(topic) {
   startCallTimer();
   renderUserEcho("");
 
+  const buildHealingOpeningMsg = () => {
+    const isKoToVi = appState.directionId === "ko_to_vi";
+    const nativeBcp = getNativeLangBcp47();
+    const targetBcp = getDirectionConfig().targetLang;
+    const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
+    const coachText = isKoToVi
+      ? "어서 와요! 😊 편하게 수다 떨다가 궁금한 말이 있으면 언제든 '이거 베트남어로 뭐예요?' 하고 물어보세요!"
+      : "Chào mừng bạn đến chơi! 😊 Mình cứ trò chuyện thật thoải mái nhé, tò mò từ nào cứ hỏi cô 'Cái này tiếng Hàn nói sao?' nha!";
+    return {
+      role: "teacher",
+      coach: coachText,
+      coachLang: nativeBcp,
+      targetLang: targetBcp,
+      target: opening.target,
+      pron: opening.pron,
+      translation: opening.translation,
+      nextTurnExpect: "native",
+      speechSegments: [
+        { lang: nativeBcp, text: coachText, role: "coach" },
+        ...(opening.target ? [{ lang: targetBcp, text: opening.target, role: "target" }] : []),
+      ],
+      correction: null,
+    };
+  };
+
   const launchOpeningSpeech = () => {
     const stillInCall = $("call-screen") && !$("call-screen").classList.contains("hidden");
     if (!stillInCall) return;
 
-    if (isGuidedLevel()) {
-      // ★ 입문/초급1: 쉬운 한 문장 + 단어 1개 묻기 가이드 모드!
-      loadGuidedDeckFor(topic, appState.directionId);
-      presentCurrentGuidedSentence(true);
-      return;
-    }
-
-    // 초급2/중급: 기존 자유대화 100% 유지
     renderGuidedUi();
-    const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
-    const openingMsg = {
-      role: "teacher",
-      target: opening.target,
-      pron: opening.pron,
-      translation: opening.translation,
-      correction: null,
-    };
+    renderCuriosityUi();
+    const openingMsg = buildHealingOpeningMsg();
     appState.messages.push(openingMsg);
     renderLatestTeacherCard(openingMsg);
     renderStarterHints(topic);
     setTeacherState("idle");
 
     if (APP_CONFIG.ui.autoSpeakReply) {
-      speakTeacherText(openingMsg.target, false, { autoArmAfter: true });
+      speakTeacherReply(openingMsg, false, { autoArmAfter: true });
     }
   };
 
@@ -1516,24 +1671,13 @@ function startCall(topic) {
     //      (사용자가 원하면 하단 📷 카메라 버튼 탭으로 언제든 로컬 카메라 ON 가능!)
     if (typeof recognizer.primeSession === "function" && (!recognizer.hasLiveSession || !recognizer.hasLiveSession())) {
       // 먼저 화면 카드는 즉시 그려주고(빈 화면 방지), TTS 재생만 권한 확인 직후 실행
-      if (isGuidedLevel()) {
-        loadGuidedDeckFor(topic, appState.directionId);
-        presentCurrentGuidedSentence(false);
-      } else {
-        renderGuidedUi();
-        const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
-        const openingMsg = {
-          role: "teacher",
-          target: opening.target,
-          pron: opening.pron,
-          translation: opening.translation,
-          correction: null,
-        };
-        appState.messages.push(openingMsg);
-        renderLatestTeacherCard(openingMsg);
-        renderStarterHints(topic);
-        setTeacherState("idle");
-      }
+      renderGuidedUi();
+      renderCuriosityUi();
+      const openingMsg = buildHealingOpeningMsg();
+      appState.messages.push(openingMsg);
+      renderLatestTeacherCard(openingMsg);
+      renderStarterHints(topic);
+      setTeacherState("idle");
 
       recognizer
         .primeSession()
@@ -1546,13 +1690,13 @@ function startCall(topic) {
           }
           const latest = getLatestTeacherMessage();
           if (latest && APP_CONFIG.ui.autoSpeakReply) {
-            speakTeacherText(latest.target, false, { autoArmAfter: Boolean(res && res.ok) });
+            speakTeacherReply(latest, false, { autoArmAfter: Boolean(res && res.ok) });
           }
         })
         .catch(() => {
           const latest = getLatestTeacherMessage();
           if (latest && APP_CONFIG.ui.autoSpeakReply) {
-            speakTeacherText(latest.target, false, { autoArmAfter: false });
+            speakTeacherReply(latest, false, { autoArmAfter: false });
           }
         });
       return;
@@ -1606,12 +1750,14 @@ function endCall() {
   $("call-screen").classList.add("hidden");
   $("home-screen").classList.remove("hidden");
   $("text-input-bar").classList.add("hidden");
+  hideCuriosityTray();
   if ($("mic-diag-bar")) $("mic-diag-bar").classList.add("hidden");
   if ($("guided-bar")) $("guided-bar").classList.add("hidden");
   if ($("guided-action-area")) {
     $("guided-action-area").classList.add("hidden");
     $("guided-action-area").innerHTML = "";
   }
+  showSessionFarewell();
 }
 
 async function handleUserUtterance(spokenText) {
@@ -1623,7 +1769,9 @@ async function handleUserUtterance(spokenText) {
     appState.pendingMicStartTimer = null;
   }
   stopSpeech();
+  hideCuriosityTray();
   appState.busy = true;
+  appState.sessionUserTurns += 1;
   renderUserEcho(clean, false);
 
   const hintsEl = $("starter-hints");
@@ -1867,6 +2015,7 @@ async function handleUserUtterance(spokenText) {
     levelId: appState.activeLevelId,
     directionId: appState.directionId,
   });
+  recordSessionLearned(res.reply, effectiveMem);
   updateReviewBadge();
 
   if (inGuided && guidedContext) {
@@ -2300,6 +2449,18 @@ function bindEvents() {
 
   $("btn-end-call").addEventListener("click", endCall);
   $("btn-back-home").addEventListener("click", endCall);
+
+  if ($("btn-curiosity-ask")) {
+    $("btn-curiosity-ask").addEventListener("click", toggleCuriosityTray);
+  }
+  if ($("btn-curiosity-close")) {
+    $("btn-curiosity-close").addEventListener("click", hideCuriosityTray);
+  }
+  if ($("btn-farewell-close")) {
+    $("btn-farewell-close").addEventListener("click", () => {
+      if ($("session-farewell-card")) $("session-farewell-card").classList.add("hidden");
+    });
+  }
 
   $("btn-listen").addEventListener("click", () => {
     const latest = getLatestTeacherMessage();

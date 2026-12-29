@@ -4,15 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
-import { romanizeKorean } from "./romanize.js?v=16.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=16.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=16.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=17.0.0";
+import { romanizeKorean } from "./romanize.js?v=17.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=17.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=17.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=16.0.0";
+} from "./memory.js?v=17.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -156,6 +156,21 @@ export function assessLearnerUtterance(
 
   const matchRatio = expectedSentence ? computeSentenceOverlap(s, expectedSentence) : 0;
 
+  // ★ 호기심 기반(Pull) 의도 분류: 번역질문 / 자유수다 / 타겟시도 / 불명확
+  const looksLikeTranslationAsk =
+    /(뭐\s*예?요|뭐\s*에?요|어떻게\s*말|어떻게\s*해|알려\s*줘|알려\s*주|무슨\s*뜻|뜻이\s*뭐|한국어\s*로|한국말\s*로|베트남어\s*로|nói\s*sao|nói\s*thế\s*nào|tiếng\s*hàn|tiếng\s*việt|nghĩa\s*là\s*gì|là\s*gì\s*(ạ|nhỉ|cô|\?)|dịch\s*sang)/i.test(
+      s
+    );
+
+  let intentKind = "target_attempt";
+  if (looksLikeTranslationAsk) {
+    intentKind = "translation_question";
+  } else if (inputKind === "native" || inputKind === "mixed") {
+    intentKind = "free_chat_native";
+  } else {
+    intentKind = "target_attempt";
+  }
+
   let alignment = "target_free";
   if (inputKind === "native") {
     alignment = "native_input";
@@ -168,6 +183,7 @@ export function assessLearnerUtterance(
   return {
     spokenLang,
     inputKind,
+    intentKind,
     alignment,
     matchRatio,
     koCount,
@@ -886,13 +902,16 @@ export async function requestTeacherReply({
     let turnCue = "";
     if (assessment.alignment === "unclear_or_garbled") {
       turnCue =
-        "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. ⚠️ 절대 '잘했어요'라고 오칭찬하지 마세요! '잘 안 들렸어요 / 다시 한번 편하게 말해 볼까요?'처럼 부드럽게 다시 유도하세요.";
-    } else if (assessment.inputKind === "native" || assessment.inputKind === "mixed") {
+        "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. ⚠️ 절대 오칭찬('잘했어요' 등) 금지! '조금 잘 안 들렸어요, 편하게 한 번 더 말해 줄래요? 😊'처럼 다정하게 물어보세요.";
+    } else if (assessment.intentKind === "translation_question") {
       turnCue =
-        "\n[이번 턴 감지 — 네이티브 언어로 질문/대화]: 학습자가 타겟 연습 대신 네이티브 언어로 말하거나 질문했습니다. ⚠️ 절대 '발음이 좋아요 / 잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 질문·말에 정확히 답하고 공감한 뒤, 지금 상황에 딱 맞는 타겟 1문장을 제시해 부드럽게 연습을 유도하세요.";
+        "\n[이번 턴 감지 — 호기심 번역 질문(Pull)]: 학습자가 '이거 뭐예요? / 어떻게 말해요?'라고 궁금해서 물었습니다! ⚠️ 절대 '발음이 좋아요/잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 반갑고 다정하게 설명해 주고, 5살도 이해할 쉽고 정확한 타겟 단어/문장 딱 1개를 제시한 뒤 '한 번 편하게 말해 볼래요? 😊'처럼 강요 없이 부드럽게 권하세요.";
+    } else if (assessment.intentKind === "free_chat_native") {
+      turnCue =
+        "\n[이번 턴 감지 — 편한 네이티브 자유 수다]: 학습자가 모국어로 일상 이야기나 감정을 편하게 나누었습니다! ⚠️ 절대 '잘 따라 하셨어요' 오칭찬 금지! 먼저 친구처럼 진심으로 공감하고 따뜻하게 수다를 이어간 뒤, 지금 이야기에 어울리는 짧고 쉬운 타겟 표현 1개만 '참고로 이렇게도 말해요 😊'처럼 강요 없이 가볍게 제안하세요.";
     } else if (assessment.inputKind === "target") {
       turnCue =
-        "\n[이번 턴 감지 — 타겟 언어 발화]: 학습자가 타겟 언어로 말했습니다. 단, 방금 대화 맥락·기대한 표현과 실제로 어울릴 때만 구체적으로 칭찬 + 고칠 점 1개 피드백하세요. 만약 문맥과 완전히 동떨어지거나 음성인식 오타처럼 보이면 무작정 칭찬하지 말고 부드럽게 뜻을 확인하며 다시 유도하세요.";
+        "\n[이번 턴 감지 — 타겟 언어 시도]: 학습자가 타겟 언어로 용기 내어 말해 보았습니다! 대화 맥락에 맞으면 따뜻하고 구체적으로 칭찬·격려해 주고, 더 부드럽게 할 포인트가 있을 때만 딱 1개를 '이렇게 말하면 더 부드러워요 😊' 톤으로 살짝 안내하세요(절대 '틀렸어요'/점수/퀴즈 금지!). 만약 문맥과 완전히 동떨어지거나 인식 오타처럼 보이면 오칭찬 대신 부드럽게 뜻을 확인하며 대화를 이어가세요.";
     }
     const guidedBlock = buildGuidedPromptBlock(guidedContext, directionId);
 

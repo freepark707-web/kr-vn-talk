@@ -8,7 +8,7 @@
 //   4) isFinal 650ms 빠른 확정 + iOS interim-only 2.2s 자동 확정 + 수동종료/에러 시 텍스트 100% 구출
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=16.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=17.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&
@@ -657,7 +657,7 @@ function createWhisperRecognizer({
                   return;
                 }
 
-                const thresh = Math.max(0.013, noiseFloor * 1.65);
+                const thresh = Math.max(0.008, noiseFloor * 1.45);
                 if (rms > thresh) {
                   speechDetected = true;
                   lastLoudAt = now;
@@ -705,9 +705,9 @@ function createWhisperRecognizer({
           }
 
           const blob = new Blob(chunks, { type: mr.mimeType || chosen.mime || "audio/mp4" });
-          // VAD가 AudioContext running 상태에서 정상 측정했을 때만 무음 컷 적용 (suspended면 blob 그대로 전송!)
-          const tooSmall = blob.size < 900;
-          const confirmedSilence = vadMeasuring && !speechDetected && !wasManual && peakRms < 0.01;
+          // VAD가 AudioContext running 상태에서 정상 측정했을 때만 무음 컷 적용 (작은 목소리/아이 목소리도 놓치지 않도록 완화!)
+          const tooSmall = blob.size < 450;
+          const confirmedSilence = vadMeasuring && !speechDetected && !wasManual && peakRms < 0.005;
           if (tooSmall || confirmedSilence) {
             if (typeof onEnd === "function") onEnd();
             // iOS Safari 자동듣기에서 0바이트 오디오가 나오면 AVAudioSession 전환 실패로 간주해 눌러서 말하기 안내!

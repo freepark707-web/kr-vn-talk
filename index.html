@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>한국어 영상통화 튜터 · Gọi Video Luyện Nói Tiếng Hàn</title>
-  <meta name="description" content="성인 학습자를 위한 초급1 한국어 영상통화 자유대화 · Luyện nói tiếng Hàn sơ cấp 1 cùng cô giáo AI" />
+  <title>KR↔VN 힐링 대화 친구 · Trò Chuyện Tiếng Hàn & Tiếng Việt</title>
+  <meta name="description" content="쓰면서 힐링되는 호기심 기반 KR↔VN 대화 친구 · 완전기초~초급 무료 음성 대화" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://freepark707-web.github.io/kr-vn-talk/" />
-  <meta property="og:title" content="Trò Chuyện Tiếng Hàn · 한국어 영상통화 대화" />
-  <meta property="og:description" content="Gọi video luyện nói tiếng Hàn sơ cấp 1 cùng cô Jiyeon · 무료 브라우저 음성 대화" />
+  <meta property="og:title" content="Trò Chuyện Tiếng Hàn · KR↔VN 힐링 대화 친구" />
+  <meta property="og:description" content="강요·퀴즈 없이 편하게 수다 떨며 배우는 한국어↔베트남어 대화 친구" />
   <meta property="og:image" content="https://freepark707-web.github.io/kr-vn-talk/assets/teacher_idle.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=16.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=17.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -87,6 +87,14 @@
         <div id="speed-chips" class="speed-chips" role="radiogroup" aria-label="말하기 속도"></div>
       </div>
     </section>
+
+    <div id="session-farewell-card" class="session-farewell-card hidden" role="status" aria-live="polite">
+      <div class="farewell-copy">
+        <strong id="farewell-title">오늘도 함께해서 즐거웠어요! 😊</strong>
+        <p id="farewell-sub">편할 때 또 놀러와요.</p>
+      </div>
+      <button id="btn-farewell-close" type="button" class="farewell-close-btn" aria-label="닫기">✕</button>
+    </div>
 
     <div class="home-hero">
       <div class="hero-avatar-wrap">
@@ -220,7 +228,7 @@
         <!-- 입문/초급1 가이드 모드: 따라 말하기 / 단어 1개 퀴즈 플로팅 필 -->
         <div id="guided-action-area" class="guided-action-area hidden" aria-live="polite"></div>
 
-        <!-- 초보용 시작 대답 힌트 (자유대화 첫 턴에만 가볍게 표시) -->
+        <!-- 초보용 시작 대답 힌트 (첫 턴에 가볍게 표시) -->
         <div id="starter-hints" class="starter-hints hidden"></div>
 
         <!-- 키보드 폴백 입력바 (미지원 브라우저 / 조용한 곳) -->
@@ -241,6 +249,15 @@
             <button id="btn-mic-unlock" type="button" class="diag-btn primary">🔓 마이크 권한 깨우기</button>
             <button id="btn-mic-dictation" type="button" class="diag-btn">⌨️ 키보드 🎤로 말하기</button>
           </div>
+        </div>
+
+        <!-- 호기심(Pull) 도움 트레이: '💬 이건 뭐예요?' 탭 시 마이크 바로 위로 깔끔하게 열림 -->
+        <div id="curiosity-tray" class="curiosity-tray hidden" role="region" aria-label="궁금한 표현 물어보기 도우미">
+          <div class="curiosity-tray-head">
+            <span id="curiosity-tray-title">💬 궁금한 말을 편하게 물어보세요!</span>
+            <button id="btn-curiosity-close" type="button" class="curiosity-close-btn" aria-label="닫기">✕</button>
+          </div>
+          <div id="curiosity-chips" class="curiosity-chips"></div>
         </div>
 
         <div class="dock-stage-row">
@@ -281,7 +298,10 @@
         </div>
 
         <div class="mic-meta-row">
-          <div id="mic-label" class="mic-label">Nhấn để nói tiếng Hàn · 눌러서 말하기</div>
+          <button id="btn-curiosity-ask" type="button" class="curiosity-pill" title="궁금한 단어나 문장을 선생님께 편하게 물어보기">
+            💬 이건 뭐예요?
+          </button>
+          <div id="mic-label" class="mic-label">Nhấn để trò chuyện · 눌러서 말하기</div>
           <button id="btn-stt-lang" type="button" class="auto-listen-pill hidden" title="Web Speech는 한 번에 1언어 인식 — 탭해서 질문(네이티브)/연습(타겟) 언어 전환">
             🌐 한⇄베
           </button>
@@ -344,6 +364,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=16.0.0"></script>
+  <script type="module" src="./src/main.js?v=17.0.0"></script>
 </body>
 </html>
