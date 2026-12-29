@@ -2956,6 +2956,173 @@ body {
   place-items: center;
 }
 
+/* ==================== v18 통짜 UX: 3선택 카드 + 원터치 전화 CTA + 프라이버시 신뢰 배지 ==================== */
+.quick-setup-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 13px 14px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  box-shadow: 0 6px 20px rgba(24, 34, 29, 0.05);
+}
+
+.setup-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setup-group + .setup-group {
+  padding-top: 11px;
+  border-top: 1px dashed var(--border);
+}
+
+.direction-toggle.is-compact {
+  margin-bottom: 0;
+}
+
+.age-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.age-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--ink-muted);
+  border-radius: 12px;
+  padding: 8px 4px;
+  cursor: pointer;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.age-chip:active {
+  transform: scale(0.97);
+}
+
+.age-chip .age-emoji {
+  font-size: 17px;
+  line-height: 1.1;
+}
+
+.age-chip strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.age-chip small {
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.age-chip.is-active {
+  background: var(--sage);
+  border-color: var(--sage-dark);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(36, 89, 71, 0.22);
+}
+
+.age-chip.is-active small {
+  opacity: 0.9;
+}
+
+.level-current-pill.is-warm {
+  background: #fff3dc;
+  color: #7b4e16;
+}
+
+.call-cta-section {
+  margin-bottom: 12px;
+}
+
+.start-call-cta {
+  width: 100%;
+  border: 0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: linear-gradient(135deg, #247857 0%, #1d5c46 100%);
+  color: #ffffff;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  box-shadow: 0 12px 28px rgba(29, 92, 70, 0.3);
+  transition: transform 0.14s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.start-call-cta:hover {
+  filter: brightness(1.04);
+  box-shadow: 0 14px 32px rgba(29, 92, 70, 0.36);
+}
+
+.start-call-cta:active {
+  transform: scale(0.98);
+}
+
+.start-call-cta .cta-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  flex-shrink: 0;
+}
+
+.start-call-cta .cta-text {
+  text-align: left;
+  min-width: 0;
+}
+
+.start-call-cta .cta-text strong {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.start-call-cta .cta-text small {
+  display: block;
+  font-size: 11.5px;
+  color: rgba(236, 255, 245, 0.9);
+  margin-top: 2px;
+}
+
+.privacy-trust-box {
+  background: #f3f8f5;
+  border: 1px solid #cce3d7;
+  border-radius: 14px;
+  padding: 10px 12px;
+  text-align: center;
+}
+
+.privacy-trust-box strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sage-dark);
+  margin-bottom: 3px;
+}
+
+.privacy-trust-box .privacy-note {
+  font-size: 10.8px;
+  line-height: 1.48;
+  color: var(--ink-muted);
+}
+
 @media (max-width: 360px) {
   .video-stage[data-main-view="self"] .teacher-view-slot {
     width: 96px;

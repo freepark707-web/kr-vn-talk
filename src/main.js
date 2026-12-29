@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=17.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=18.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,7 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=17.0.0";
+} from "./tts.js?v=18.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -26,25 +26,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=17.0.0";
+} from "./stt.js?v=18.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=17.0.0";
-import { romanizeKorean } from "./romanize.js?v=17.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=17.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=17.0.0";
+} from "./llm.js?v=18.0.0";
+import { romanizeKorean } from "./romanize.js?v=18.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=18.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=18.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=17.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=17.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=17.0.0";
+} from "./memory.js?v=18.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=18.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=18.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -63,6 +63,7 @@ const appState = {
   guidedIndex: 0,
   guidedPhase: "repeat", // "repeat" | "word_quiz"
   activeTopic: null,
+  activeAgeId: (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.defaultId) || "adult",
   activeLevelId: APP_CONFIG.levels.defaultId,
   activeSpeedId: APP_CONFIG.tts.defaultSpeedId || "auto",
   autoListenEnabled: false,
@@ -435,6 +436,63 @@ function getDirectionConfig(dirId = appState.directionId) {
   return map[dirId] || map[APP_CONFIG.directions.defaultId];
 }
 
+function getAgeConfig(ageId = appState.activeAgeId) {
+  const list = (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.items) || [];
+  return (
+    list.find((a) => a.id === ageId) ||
+    list.find((a) => a.id === ((APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.defaultId) || "adult")) ||
+    list[0]
+  );
+}
+
+function loadSavedAgeId() {
+  const key = (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.storageKey) || "kr_vn_talk_age_group_v1";
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.items.some((a) => a.id === saved)) {
+      return saved;
+    }
+  } catch (_e) { /* ignore */ }
+  return (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.defaultId) || "adult";
+}
+
+function saveAgeId(ageId) {
+  const key = (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.storageKey) || "kr_vn_talk_age_group_v1";
+  try {
+    localStorage.setItem(key, ageId);
+  } catch (_e) { /* ignore */ }
+}
+
+function getUnifiedFreeTopic() {
+  const found = (appState.topics || []).find((t) => t && (t.id === "free" || t.featured));
+  if (found) return found;
+  return {
+    id: "free",
+    emoji: "💬",
+    category_ko: "자유 수다",
+    category_vi: "Trò chuyện tự do",
+    contextKo: "일상 속 궁금한 말이나 오늘 있었던 일을 편하게 나누는 언어교환 수다",
+    opening: {
+      ko: "안녕하세요! 오늘 기분이 어때요?",
+      roman: "an-nyeong-ha-se-yo! o-neul gi-bu-ni eo-ttae-yo?",
+      vi: "Xin chào! Hôm nay bạn thấy thế nào?",
+    },
+    opening_ko_to_vi: {
+      vi: "Xin chào! Hôm nay bạn có khỏe không?",
+      vi_pron_ko: "신 짜오! 홈 나이 반 꼬 코에 콩?",
+      ko: "안녕하세요! 오늘 잘 지내고 있나요?",
+    },
+    starterHints: [
+      { ko: "오늘 기분이 좋아요!", vi: "Hôm nay tâm trạng mình vui lắm!" },
+      { ko: "Cái này tiếng Hàn nói sao ạ?", vi: "이거 한국어로 뭐예요?" },
+    ],
+    starterHints_ko_to_vi: [
+      { vi: "이거 베트남어로 뭐예요?", ko: "궁금한 말 물어보기" },
+      { vi: "Hôm nay tôi vui!", ko: "오늘 기분이 좋아요!" },
+    ],
+  };
+}
+
 function getLevelConfig(levelId = appState.activeLevelId) {
   const list = (APP_CONFIG.levels && APP_CONFIG.levels.items) || [];
   return (
@@ -491,7 +549,10 @@ function getEffectiveTtsRate() {
     return opt.rate;
   }
   const level = getLevelConfig();
-  return level ? Number(level.ttsRate) : APP_CONFIG.tts.normalRate;
+  const base = level ? Number(level.ttsRate) : APP_CONFIG.tts.normalRate;
+  const age = getAgeConfig();
+  const delta = age && typeof age.ttsRateDelta === "number" ? age.ttsRateDelta : 0;
+  return Math.max(0.72, Number((base + delta).toFixed(2)));
 }
 
 function loadSavedSpeedId(dirId = appState.directionId) {
@@ -774,6 +835,58 @@ function showSessionFarewell() {
   card.classList.remove("hidden");
 }
 
+function buildAgeControls() {
+  const items = (APP_CONFIG.ageGroups && APP_CONFIG.ageGroups.items) || [];
+  const wrap = $("age-chips");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  items.forEach((age) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "age-chip";
+    btn.role = "radio";
+    btn.dataset.ageId = age.id;
+    btn.innerHTML = `
+      <span class="age-emoji" aria-hidden="true">${escapeHtml(age.emoji)}</span>
+      <strong>${escapeHtml(age.labelKo)}</strong>
+      <small>${escapeHtml(age.labelVi)}</small>
+    `;
+    btn.addEventListener("click", () => applyAge(age.id));
+    wrap.appendChild(btn);
+  });
+}
+
+function renderAgeUi() {
+  const age = getAgeConfig();
+  if (!age) return;
+  if ($("age-current-pill")) {
+    $("age-current-pill").textContent = `${age.emoji} ${age.labelKo}`;
+  }
+  if ($("age-desc")) {
+    $("age-desc").innerHTML =
+      appState.directionId === "ko_to_vi"
+        ? `${escapeHtml(age.descKo)}<span>${escapeHtml(age.descVi)}</span>`
+        : `${escapeHtml(age.descVi)}<span>${escapeHtml(age.descKo)}</span>`;
+  }
+  const wrap = $("age-chips");
+  if (wrap) {
+    wrap.querySelectorAll(".age-chip").forEach((el) => {
+      const active = el.dataset.ageId === age.id;
+      el.classList.toggle("is-active", active);
+      el.setAttribute("aria-checked", String(active));
+    });
+  }
+  renderSpeedUi();
+}
+
+function applyAge(ageId) {
+  const age = getAgeConfig(ageId);
+  if (!age) return;
+  appState.activeAgeId = age.id;
+  saveAgeId(age.id);
+  renderAgeUi();
+}
+
 function renderDirectionUi() {
   const dirCfg = getDirectionConfig();
   const level = getLevelConfig();
@@ -800,8 +913,18 @@ function renderDirectionUi() {
   if ($("call-teacher-name")) $("call-teacher-name").textContent = dirCfg.teacher.displayName;
   if ($("call-topbar-name")) $("call-topbar-name").textContent = dirCfg.teacher.displayName;
   if ($("text-input")) $("text-input").setAttribute("placeholder", dirCfg.inputPlaceholder);
+  if ($("cta-call-title") && $("cta-call-sub")) {
+    if (appState.directionId === "ko_to_vi") {
+      $("cta-call-title").textContent = "린 선생님과 바로 수다 시작하기";
+      $("cta-call-sub").textContent = "Gọi ngay cho Cô Linh · 퀴즈·압박 없이 자유 수다";
+    } else {
+      $("cta-call-title").textContent = "지연 선생님과 바로 수다 시작하기";
+      $("cta-call-sub").textContent = "Gọi ngay cho Cô Jiyeon · 퀴즈·압박 없이 자유 수다";
+    }
+  }
 
   syncTransToggleButton();
+  renderAgeUi();
   renderCuriosityUi();
   hideCuriosityTray();
   renderTopicCards();
@@ -1522,7 +1645,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=17.0.0");
+      const mod = await import("./teacher_3d.js?v=18.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);
@@ -1603,7 +1726,8 @@ function startCall(topic) {
   if ($("inapp-banner") && /zalo|; wv\)/i.test(navigator.userAgent || "")) {
     $("inapp-banner").classList.add("hidden");
   }
-  $("call-topic-pill").textContent = `${topic.emoji} ${topic.category_ko}`;
+  const curAge = getAgeConfig();
+  $("call-topic-pill").textContent = `${curAge ? curAge.emoji : "💬"} ${curAge ? curAge.labelKo : ""} · 자유 수다`;
   renderDirectionUi();
   updateProxyBadge();
   renderAutoListenUi();
@@ -1613,24 +1737,45 @@ function startCall(topic) {
 
   const buildHealingOpeningMsg = () => {
     const isKoToVi = appState.directionId === "ko_to_vi";
+    const age = getAgeConfig();
+    const isYoung = age && (age.id === "toddler" || age.id === "child");
     const nativeBcp = getNativeLangBcp47();
     const targetBcp = getDirectionConfig().targetLang;
     const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
-    const coachText = isKoToVi
-      ? "어서 와요! 😊 편하게 수다 떨다가 궁금한 말이 있으면 언제든 '이거 베트남어로 뭐예요?' 하고 물어보세요!"
-      : "Chào mừng bạn đến chơi! 😊 Mình cứ trò chuyện thật thoải mái nhé, tò mò từ nào cứ hỏi cô 'Cái này tiếng Hàn nói sao?' nha!";
+    let coachText;
+    let targetText = opening.target;
+    let pronText = opening.pron;
+    let transText = opening.translation;
+
+    if (isYoung) {
+      if (isKoToVi) {
+        coachText = "우와~ 반가워요! 🎉 우리 놀이처럼 신나게 수다 떨어 볼까요? 궁금한 말이 있으면 언제든 '이거 뭐예요?' 물어봐요! 😊";
+        targetText = "Xin chào!";
+        pronText = viPhraseToHanoiHangul(targetText);
+        transText = "안녕!";
+      } else {
+        coachText = "Ôi chào bạn nhỏ đáng yêu! 🎉 Mình cùng chơi và nói chuyện thật vui nhé, tò mò từ nào cứ hỏi cô nha! 😊";
+        targetText = "안녕!";
+        pronText = romanizeKorean(targetText);
+        transText = "Xin chào!";
+      }
+    } else {
+      coachText = isKoToVi
+        ? "어서 와요! 😊 편하게 수다 떨다가 궁금한 말이 있으면 언제든 '이거 베트남어로 뭐예요?' 물어보세요. 저도 한국어 궁금한 거 가끔 물어볼게요!"
+        : "Chào mừng bạn đến chơi! 😊 Mình cứ trò chuyện thật thoải mái nhé, tò mò từ nào cứ hỏi cô, và thỉnh thoảng cô cũng hỏi tiếng Việt nha!";
+    }
     return {
       role: "teacher",
       coach: coachText,
       coachLang: nativeBcp,
       targetLang: targetBcp,
-      target: opening.target,
-      pron: opening.pron,
-      translation: opening.translation,
+      target: targetText,
+      pron: pronText,
+      translation: transText,
       nextTurnExpect: "native",
       speechSegments: [
         { lang: nativeBcp, text: coachText, role: "coach" },
-        ...(opening.target ? [{ lang: targetBcp, text: opening.target, role: "target" }] : []),
+        ...(targetText ? [{ lang: targetBcp, text: targetText, role: "target" }] : []),
       ],
       correction: null,
     };
@@ -1865,6 +2010,8 @@ async function handleUserUtterance(spokenText) {
     directionId: appState.directionId,
     topic: appState.activeTopic,
     level: getLevelConfig(),
+    ageGroup: getAgeConfig(),
+    turnCount: appState.sessionUserTurns,
     memoryProfile: appState.memoryProfile,
     history: historySnapshot,
     userMessage: clean,
@@ -2363,6 +2510,7 @@ function bindEvents() {
     avatarMode: appState.avatarMode,
     teacherState: appState.teacherState,
     directionId: appState.directionId,
+    activeAgeId: appState.activeAgeId,
     activeLevelId: appState.activeLevelId,
     guidedMode: isGuidedLevel(),
     guidedPhase: appState.guidedPhase,
@@ -2444,6 +2592,12 @@ function bindEvents() {
         );
       }
       setTeacherState(appState.teacherState);
+    });
+  }
+
+  if ($("btn-start-call")) {
+    $("btn-start-call").addEventListener("click", () => {
+      startCall(getUnifiedFreeTopic());
     });
   }
 
@@ -2738,6 +2892,8 @@ async function init() {
   initInAppEscape();
   bindFirstGestureUnlock();
   preloadAvatars();
+  buildAgeControls();
+  appState.activeAgeId = loadSavedAgeId();
   buildLevelControls();
   buildSpeedControls();
   initRecognizer();

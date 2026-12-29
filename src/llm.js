@@ -4,15 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=17.0.0";
-import { romanizeKorean } from "./romanize.js?v=17.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=17.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=17.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=18.0.0";
+import { romanizeKorean } from "./romanize.js?v=18.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=18.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=18.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=17.0.0";
+} from "./memory.js?v=18.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -839,6 +839,8 @@ export async function requestTeacherReply({
   directionId = "vi_to_ko",
   topic,
   level,
+  ageGroup = null,
+  turnCount = 1,
   memoryProfile,
   history,
   userMessage,
@@ -889,6 +891,11 @@ export async function requestTeacherReply({
     const levelBlock = levelRule
       ? `\n[학습자 레벨 규칙 - ${level.labelKo} (${level.labelVi})]:\n${levelRule}`
       : "";
+    const ageRule =
+      directionId === "ko_to_vi"
+        ? (ageGroup && (ageGroup.systemPromptRuleKoToVi || ageGroup.systemPromptRule)) || ""
+        : (ageGroup && ageGroup.systemPromptRule) || "";
+    const ageBlock = ageRule ? `\n[연령대 톤 규칙]:\n${ageRule}` : "";
     const memoryBlock = buildMemoryPromptBlock(memoryProfile, directionId);
     const topicHint =
       topic && topic.contextKo
@@ -905,13 +912,26 @@ export async function requestTeacherReply({
         "\n[이번 턴 감지 — 불명확/인식 오류]: 학습자 입력이 알아듣기 어렵거나 깨졌습니다. ⚠️ 절대 오칭찬('잘했어요' 등) 금지! '조금 잘 안 들렸어요, 편하게 한 번 더 말해 줄래요? 😊'처럼 다정하게 물어보세요.";
     } else if (assessment.intentKind === "translation_question") {
       turnCue =
-        "\n[이번 턴 감지 — 호기심 번역 질문(Pull)]: 학습자가 '이거 뭐예요? / 어떻게 말해요?'라고 궁금해서 물었습니다! ⚠️ 절대 '발음이 좋아요/잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 반갑고 다정하게 설명해 주고, 5살도 이해할 쉽고 정확한 타겟 단어/문장 딱 1개를 제시한 뒤 '한 번 편하게 말해 볼래요? 😊'처럼 강요 없이 부드럽게 권하세요.";
+        "\n[이번 턴 감지 — 호기심 번역 질문(Pull)]: 학습자가 '이거 뭐예요? / 어떻게 말해요?'라고 궁금해서 물었습니다! ⚠️ 절대 '발음이 좋아요/잘 따라 하셨어요' 같은 오칭찬 금지! 먼저 네이티브(coach)로 반갑고 다정하게 설명해 주고, 연령·레벨에 맞는 쉽고 정확한 타겟 단어/문장 딱 1개를 제시한 뒤 '한 번 편하게 말해 볼래요? 😊'처럼 강요 없이 부드럽게 권하세요.";
     } else if (assessment.intentKind === "free_chat_native") {
       turnCue =
-        "\n[이번 턴 감지 — 편한 네이티브 자유 수다]: 학습자가 모국어로 일상 이야기나 감정을 편하게 나누었습니다! ⚠️ 절대 '잘 따라 하셨어요' 오칭찬 금지! 먼저 친구처럼 진심으로 공감하고 따뜻하게 수다를 이어간 뒤, 지금 이야기에 어울리는 짧고 쉬운 타겟 표현 1개만 '참고로 이렇게도 말해요 😊'처럼 강요 없이 가볍게 제안하세요.";
+        "\n[이번 턴 감지 — 편한 네이티브 자유 수다]: 학습자가 모국어로 일상 이야기나 감정을 편하게 나누었습니다! ⚠️ 절대 '잘 따라 하셨어요' 오칭찬 금지! 먼저 친구처럼 진심으로 공감하고 따뜻하게 수다를 이어간 뒤, 지금 이야기에 어울리는 짧고 쉬운 타겟 표현 1개만 가볍게 제안하세요.";
     } else if (assessment.inputKind === "target") {
       turnCue =
         "\n[이번 턴 감지 — 타겟 언어 시도]: 학습자가 타겟 언어로 용기 내어 말해 보았습니다! 대화 맥락에 맞으면 따뜻하고 구체적으로 칭찬·격려해 주고, 더 부드럽게 할 포인트가 있을 때만 딱 1개를 '이렇게 말하면 더 부드러워요 😊' 톤으로 살짝 안내하세요(절대 '틀렸어요'/점수/퀴즈 금지!). 만약 문맥과 완전히 동떨어지거나 인식 오타처럼 보이면 오칭찬 대신 부드럽게 뜻을 확인하며 대화를 이어가세요.";
+    }
+
+    // ★ 양방향 언어교환 수다 리듬: 2턴마다 선생님도 가볍게 호기심을 담아 학습자의 모국어 표현을 되묻기!
+    let exchangeCue = "";
+    if (
+      assessment.alignment !== "unclear_or_garbled" &&
+      Number(turnCount) >= 2 &&
+      Number(turnCount) % 2 === 0
+    ) {
+      exchangeCue =
+        directionId === "ko_to_vi"
+          ? "\n[★언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 자연스러운 한국어로만 쓰고(베트남어 문장 섞기 금지!), 끝에 진짜 궁금한 베트남 친구처럼 방금 대화와 관련된 베트남어 단어 1개나 일상 상황을 들어 '참, 그런데 베트남어 「trời đẹp quá」처럼 날씨가 정말 좋을 때 한국 친구들끼리는 보통 뭐라고 말해요? 저도 한국어 배우고 싶어요! 😊'처럼 수다 톤으로 가볍게 되물어 주세요(한국어 단어를 한국어로 뭐라고 하냐고 묻는 모순 금지! 시험·퀴즈 느낌 절대 금지!)."
+          : "\n[★언어교환 친구 되묻기 턴]: 이번 턴에서는 coach를 반드시 100% 자연스러운 베트남어로만 쓰고(한국어 문장 섞기 금지, 물어볼 한국어 단어 1개만 「단어」로 인용!), 끝에 진짜 궁금한 한국 친구처럼 방금 대화와 관련된 한국어 단어 1개를 들어 'À mà từ 「쌀국수」 trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá! 😊'처럼 수다 톤으로 가볍게 되물어 주세요(시험·퀴즈 느낌 절대 금지!).";
     }
     const guidedBlock = buildGuidedPromptBlock(guidedContext, directionId);
 
@@ -922,7 +942,30 @@ export async function requestTeacherReply({
       guidedBlock,
       memoryBlock ? `\n${memoryBlock}` : "",
       topicHint,
+      ageBlock,
+      exchangeCue,
     ].join("");
+
+    const inlineTurnNotes = [];
+    if (ageGroup && ageGroup.id === "toddler") {
+      inlineTurnNotes.push(
+        "연령=유아(3~6세 놀이 말투: coach에 반드시 '우와~/멍멍!/반짝반짝/짝짝짝!' 같은 귀여운 의성어 1개 이상 + 이모지 2개 이상 + 아주 짧은 1~2문장으로 폭풍 칭찬!)"
+      );
+    } else if (ageGroup && ageGroup.id === "child") {
+      inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어·이모지 + 쉬운 짧은 문장)");
+    } else if (ageGroup && ageGroup.id === "adult") {
+      inlineTurnNotes.push("연령=성인(따뜻하고 차분한 어른 수다 톤, 유아용 의성어 금지)");
+    }
+    if (exchangeCue) {
+      inlineTurnNotes.push(
+        directionId === "ko_to_vi"
+          ? "★되묻기 턴: coach는 100% 자연스러운 한국어로만 쓰고, 끝에 방금 주제와 관련된 베트남어 단어/상황을 들어 한국 표현 1가지를 친구처럼 가볍게 되묻기(예: '참, 그런데 베트남어 「trời đẹp quá」처럼 날씨가 딱 좋을 때 한국 친구들끼리는 보통 뭐라고 해요? 저도 한국어 배우고 싶어요! 😊')"
+          : "★되묻기 턴: coach는 100% 자연스러운 베트남어로만 쓰고, 끝에 방금 주제와 관련된 한국어 단어 1개를 들어 베트남어 표현을 친구처럼 가볍게 되묻기(예: 'À mà từ 「쌀국수」 trong tiếng Việt mình hay nói sao nhỉ? Cô tò mò muốn học thêm từ bạn quá! 😊')"
+      );
+    }
+    const questionForWorker = inlineTurnNotes.length
+      ? `${userMessage}\n\n[연출 지시(출력 금지): ${inlineTurnNotes.join(" | ")}]`
+      : userMessage;
 
     const buildBody = (extraSystemNote = "") => {
       const promptWithNote = extraSystemNote ? `${composedSystemPrompt}\n${extraSystemNote}` : composedSystemPrompt;
@@ -930,7 +973,7 @@ export async function requestTeacherReply({
         ? {
             sources_text: promptWithNote,
             history: trimmedHistory,
-            question: userMessage,
+            question: questionForWorker,
           }
         : {
             direction: directionId,
@@ -954,23 +997,25 @@ export async function requestTeacherReply({
     const callProxyOnce = async (extraSystemNote = "") => {
       const bodyStr = JSON.stringify(buildBody(extraSystemNote));
       let res;
-      try {
-        res = await fetch(proxyUrl, {
+      const doFetch = () =>
+        fetch(proxyUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
           body: bodyStr,
         });
+      try {
+        res = await doFetch();
+        // Cloudflare Worker / 업스트림 일시 502~504 시 1회 자동 재시도
+        if (res.status >= 502 && res.status <= 504) {
+          await new Promise((r) => setTimeout(r, 600));
+          res = await doFetch();
+        }
       } catch (firstErr) {
         // 모바일 4G/Wi-Fi 순간 끊김 시 1회 자동 재시도 (AbortError 제외)
         if (firstErr && firstErr.name === "AbortError") throw firstErr;
         await new Promise((r) => setTimeout(r, 450));
-        res = await fetch(proxyUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: bodyStr,
-        });
+        res = await doFetch();
       }
       if (!res.ok) return { ok: false, error: `http_${res.status}` };
       const data = await res.json();

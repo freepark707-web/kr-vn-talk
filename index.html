@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=17.0.0" />
+  <link rel="stylesheet" href="./styles.css?v=18.0.0" />
   <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
   <script type="importmap">
     {
@@ -41,52 +41,26 @@
     </div>
   </aside>
 
-  <!-- ================= 1. 시작 화면 (방향 + 레벨 + 주제 선택) ================= -->
+  <!-- ================= 1. 시작 화면 (통짜 UX: 언어 + 연령대 + 수준 → 바로 전화 걸기!) ================= -->
   <section id="home-screen" class="home-screen">
     <header class="home-header">
       <div class="home-brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <div>
           <h1 id="home-brand-title">Trò Chuyện Tiếng Hàn</h1>
-          <p id="home-brand-sub">한국어 영상통화 대화 · 초급1 (Sơ cấp 1)</p>
+          <p id="home-brand-sub">힐링 한국어 수다 친구 · 완전기초</p>
         </div>
       </div>
       <div class="home-header-actions">
-        <button id="btn-review" type="button" class="review-pill-btn" title="약점 단어 복습 · Ôn tập">
+        <button id="btn-review" type="button" class="review-pill-btn" title="기억할 표현 복습 · Ôn tập">
           <span>📚 복습</span>
           <span id="review-count-badge" class="review-count hidden">0</span>
         </button>
         <button id="btn-proxy-settings" type="button" class="chip-btn" title="Cloudflare Worker 프록시 주소 설정">
-          <span id="home-mode-badge" class="mode-badge">연습 데모</span>
+          <span id="home-mode-badge" class="mode-badge">AI 연결</span>
         </button>
       </div>
     </header>
-
-    <!-- 양방향 학습 방향 토글 (localStorage 자동 저장) -->
-    <div id="direction-toggle" class="direction-toggle" role="tablist" aria-label="학습 방향 선택">
-      <button type="button" class="dir-tab is-active" data-dir="vi_to_ko" role="tab" aria-selected="true">
-        <strong>🇻🇳→🇰🇷 한국어 배우기</strong>
-        <small>베→한 · Cô Jiyeon</small>
-      </button>
-      <button type="button" class="dir-tab" data-dir="ko_to_vi" role="tab" aria-selected="false">
-        <strong>🇰🇷→🇻🇳 베트남어 배우기</strong>
-        <small>한→베 · Cô Linh (6성조)</small>
-      </button>
-    </div>
-
-    <!-- 내 수준 선택 (config/app_config.js에서 동적 생성 · 방향별 독립 저장) -->
-    <section class="level-section" aria-label="레벨 선택">
-      <div class="level-head">
-        <span class="section-label">Trình độ · 내 학습 레벨</span>
-        <span id="level-current-pill" class="level-current-pill">초급1 · 0.9x</span>
-      </div>
-      <div id="level-chips" class="level-chips" role="radiogroup" aria-label="레벨"></div>
-      <p id="level-desc" class="level-desc"></p>
-      <div class="speed-row">
-        <span class="speed-label">🔊 속도 · Tốc độ</span>
-        <div id="speed-chips" class="speed-chips" role="radiogroup" aria-label="말하기 속도"></div>
-      </div>
-    </section>
 
     <div id="session-farewell-card" class="session-farewell-card hidden" role="status" aria-live="polite">
       <div class="farewell-copy">
@@ -96,6 +70,7 @@
       <button id="btn-farewell-close" type="button" class="farewell-close-btn" aria-label="닫기">✕</button>
     </div>
 
+    <!-- 친구 프로필 카드 -->
     <div class="home-hero">
       <div class="hero-avatar-wrap">
         <img id="hero-avatar" src="./assets/teacher_idle.jpg" alt="선생님" class="hero-avatar" />
@@ -103,20 +78,65 @@
       </div>
       <div class="hero-copy">
         <h2 id="hero-teacher-name">Cô Jiyeon · 지연 선생님</h2>
-        <p id="hero-teacher-desc">Chọn một chủ đề để bắt đầu gọi video nhé.<br /><span>주제를 고르면 선생님과 바로 영상통화가 시작돼요.</span></p>
+        <p id="hero-teacher-desc">Trò chuyện thoải mái như bạn bè, tò mò từ nào cứ hỏi cô nhé 😊<br /><span>편하게 수다 떨다가 궁금한 말이 생기면 물어보세요.</span></p>
       </div>
     </div>
 
-    <main class="topic-section">
-      <div class="section-label">Chọn chủ đề hôm nay · 오늘의 대화 주제</div>
-      <div id="topic-grid" class="topic-grid" aria-live="polite"></div>
+    <!-- 통짜 3선택 카드: ① 배울 언어 + ② 연령대(유아/어린이/성인) + ③ 수준(완전기초/초급) -->
+    <section class="quick-setup-card" aria-label="대화 친구 설정">
+      <div class="setup-group">
+        <span class="section-label">① 배울 언어 · Ngôn ngữ muốn học</span>
+        <div id="direction-toggle" class="direction-toggle is-compact" role="tablist" aria-label="배울 언어 선택">
+          <button type="button" class="dir-tab is-active" data-dir="vi_to_ko" role="tab" aria-selected="true">
+            <strong>🇻🇳→🇰🇷 한국어 배우기</strong>
+            <small>베→한 · 지연 선생님</small>
+          </button>
+          <button type="button" class="dir-tab" data-dir="ko_to_vi" role="tab" aria-selected="false">
+            <strong>🇰🇷→🇻🇳 베트남어 배우기</strong>
+            <small>한→베 · 린 선생님</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-group">
+        <div class="level-head">
+          <span class="section-label">② 연령대 · Độ tuổi (말투 조절)</span>
+          <span id="age-current-pill" class="level-current-pill is-warm">☕ 성인</span>
+        </div>
+        <div id="age-chips" class="age-chips" role="radiogroup" aria-label="연령대 선택"></div>
+        <p id="age-desc" class="level-desc"></p>
+      </div>
+
+      <div class="setup-group">
+        <div class="level-head">
+          <span class="section-label">③ 수준 · Trình độ</span>
+          <span id="level-current-pill" class="level-current-pill">완전기초 · 0.8x</span>
+        </div>
+        <div id="level-chips" class="level-chips" role="radiogroup" aria-label="수준 선택"></div>
+        <p id="level-desc" class="level-desc"></p>
+      </div>
+    </section>
+
+    <!-- 단일 원터치 전화 걸기 CTA (복잡한 주제 그리드 제거 -> 친구에게 바로 전화 거는 느낌!) -->
+    <main class="call-cta-section">
+      <button id="btn-start-call" type="button" class="start-call-cta">
+        <span class="cta-ico" aria-hidden="true">📞</span>
+        <span class="cta-text">
+          <strong id="cta-call-title">지연 선생님과 바로 수다 시작하기</strong>
+          <small id="cta-call-sub">Gọi ngay cho Cô Jiyeon · 퀴즈·압박 없이 자유 수다</small>
+        </span>
+      </button>
     </main>
 
+    <!-- 100% 로컬 프라이버시 신뢰 배지 (얼굴/관상/기분 분석 0%) -->
     <footer class="home-footer">
-      <p class="privacy-note">
-        🔒 Âm thanh chỉ dùng để nhận diện trực tiếp rồi hủy ngay, không lưu file.<br />
-        음성은 실시간 인식 후 즉시 폐기되며 파일로 저장하지 않습니다.
-      </p>
+      <div class="privacy-trust-box">
+        <strong>🔒 당신의 얼굴은 서버로 절대 가지 않습니다</strong>
+        <p class="privacy-note">
+          카메라 영상 100% 기기 내 로컬 전용(얼굴·기분 분석 0%) · 음성도 실시간 인식 후 즉시 폐기됩니다.<br />
+          Khuôn mặt &amp; camera KHÔNG BAO GIỜ gửi lên máy chủ (100% trên thiết bị của bạn).
+        </p>
+      </div>
     </footer>
   </section>
 
@@ -364,6 +384,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=17.0.0"></script>
+  <script type="module" src="./src/main.js?v=18.0.0"></script>
 </body>
 </html>
