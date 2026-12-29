@@ -8,7 +8,7 @@
 //   4) isFinal 650ms 빠른 확정 + iOS interim-only 2.2s 자동 확정 + 수동종료/에러 시 텍스트 100% 구출
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js";
+import { APP_CONFIG } from "../config/app_config.js?v=12.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&

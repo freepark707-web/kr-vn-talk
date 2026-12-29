@@ -4,14 +4,14 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js";
-import { romanizeKorean } from "./romanize.js";
-import { viPhraseToHanoiHangul } from "./viet_tone.js";
+import { APP_CONFIG } from "../config/app_config.js?v=12.0.0";
+import { romanizeKorean } from "./romanize.js?v=12.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=12.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js";
+} from "./memory.js?v=12.0.0";
 
 export function getActiveProxyUrl() {
   try {
