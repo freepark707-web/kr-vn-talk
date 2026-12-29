@@ -101,49 +101,71 @@ export default {
           }))
       : [];
 
-    const maxTokens = Math.min(320, Math.max(80, Number(body.maxTokens) || 240));
+    const maxTokens = Math.min(480, Math.max(80, Number(body.maxTokens) || 320));
     const temperature = Math.min(1.0, Math.max(0.2, Number(body.temperature) || 0.65));
     const model = String(env.GROK_MODEL || "grok-3-mini").trim();
+    const upstreamTimeoutMs = Math.max(8000, Math.min(25000, Number(env.UPSTREAM_TIMEOUT_MS) || 18000));
+    const payloadStr = JSON.stringify({
+      model,
+      temperature,
+      max_tokens: maxTokens,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...safeHistory,
+        { role: "user", content: userMessage },
+      ],
+    });
 
-    try {
-      const xaiRes = await fetch(XAI_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${env.XAI_API_KEY}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature,
-          max_tokens: maxTokens,
-          messages: [
-            { role: "system", content: systemPrompt },
-            ...safeHistory,
-            { role: "user", content: userMessage },
-          ],
-        }),
-      });
+    const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+    let lastStatus = 504;
 
-      if (!xaiRes.ok) {
-        return jsonResponse(
-          { error: "upstream_error", status: xaiRes.status },
-          502,
-          cors
-        );
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), upstreamTimeoutMs);
+      try {
+        const xaiRes = await fetch(XAI_ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${env.XAI_API_KEY}`,
+          },
+          signal: ctrl.signal,
+          body: payloadStr,
+        });
+        clearTimeout(timer);
+
+        if (!xaiRes.ok) {
+          lastStatus = xaiRes.status;
+          if (RETRYABLE.has(xaiRes.status) && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          return jsonResponse(
+            { error: "upstream_error", status: xaiRes.status },
+            502,
+            cors
+          );
+        }
+
+        const data = await xaiRes.json();
+        const content =
+          (data &&
+            data.choices &&
+            data.choices[0] &&
+            data.choices[0].message &&
+            data.choices[0].message.content) ||
+          "";
+
+        return jsonResponse({ content }, 200, cors);
+      } catch (_err) {
+        clearTimeout(timer);
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        return jsonResponse({ error: "upstream_timeout_or_network", lastStatus }, 504, cors);
       }
-
-      const data = await xaiRes.json();
-      const content =
-        (data &&
-          data.choices &&
-          data.choices[0] &&
-          data.choices[0].message &&
-          data.choices[0].message.content) ||
-        "";
-
-      return jsonResponse({ content }, 200, cors);
-    } catch (_err) {
-      return jsonResponse({ error: "upstream_network_error" }, 504, cors);
     }
+    return jsonResponse({ error: "upstream_error", status: lastStatus }, 502, cors);
   },
 };

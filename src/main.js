@@ -5,7 +5,7 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=18.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
 import {
   bindFirstGestureUnlock,
   hasVoiceForLang,
@@ -14,7 +14,7 @@ import {
   speakMixedSegments,
   speakText,
   stopSpeech,
-} from "./tts.js?v=18.0.0";
+} from "./tts.js?v=19.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -26,25 +26,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=18.0.0";
+} from "./stt.js?v=19.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=18.0.0";
-import { romanizeKorean } from "./romanize.js?v=18.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=18.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=18.0.0";
+} from "./llm.js?v=19.0.0";
+import { romanizeKorean } from "./romanize.js?v=19.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=19.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=19.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=18.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=18.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=18.0.0";
+} from "./memory.js?v=19.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=19.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=19.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1645,7 +1645,7 @@ async function setAvatarMode(nextMode) {
   if (loading) loading.classList.remove("hidden");
   try {
     if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=18.0.0");
+      const mod = await import("./teacher_3d.js?v=19.0.0");
       teacher3d = mod.createTeacher3DController(wrap);
     }
     teacher3d.setDirection(appState.directionId);

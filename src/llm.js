@@ -4,15 +4,15 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=18.0.0";
-import { romanizeKorean } from "./romanize.js?v=18.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=18.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=18.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=19.0.0";
+import { romanizeKorean } from "./romanize.js?v=19.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=19.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=19.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=18.0.0";
+} from "./memory.js?v=19.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -861,8 +861,6 @@ export async function requestTeacherReply({
     };
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.proxy.timeoutMs);
   const slowId = setTimeout(() => {
     if (typeof onSlow === "function") onSlow();
   }, APP_CONFIG.proxy.slowNoticeMs);
@@ -949,12 +947,12 @@ export async function requestTeacherReply({
     const inlineTurnNotes = [];
     if (ageGroup && ageGroup.id === "toddler") {
       inlineTurnNotes.push(
-        "연령=유아(3~6세 놀이 말투: coach에 반드시 '우와~/멍멍!/반짝반짝/짝짝짝!' 같은 귀여운 의성어 1개 이상 + 이모지 2개 이상 + 아주 짧은 1~2문장으로 폭풍 칭찬!)"
+        "연령=유아(3~6세 놀이 말투: coach에 반드시 '우와~/멍멍!/반짝반짝/짝짝짝!' 같은 귀여운 의성어 1개 이상 + 아주 짧은 1~2문장 폭풍 칭찬! 이모지는 문장 중간 금지, 맨 끝에만 1~2개!)"
       );
     } else if (ageGroup && ageGroup.id === "child") {
-      inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어·이모지 + 쉬운 짧은 문장)");
+      inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어 + 쉬운 짧은 문장, 이모지는 문장 맨 끝에만)");
     } else if (ageGroup && ageGroup.id === "adult") {
-      inlineTurnNotes.push("연령=성인(따뜻하고 차분한 어른 수다 톤, 유아용 의성어 금지)");
+      inlineTurnNotes.push("연령=성인(따뜻하고 차분한 어른 수다 톤, 유아용 의성어 금지, 이모지는 문장 맨 끝에만)");
     }
     if (exchangeCue) {
       inlineTurnNotes.push(
@@ -994,45 +992,75 @@ export async function requestTeacherReply({
           };
     };
 
+    const RETRYABLE_HTTP = new Set([429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+    const maxRetries = Math.max(0, Number(APP_CONFIG.proxy.maxRetries ?? 2));
+    const retryDelays = Array.isArray(APP_CONFIG.proxy.retryDelaysMs)
+      ? APP_CONFIG.proxy.retryDelaysMs
+      : [550, 1200];
+    const perAttemptTimeoutMs = Math.max(6000, Number(APP_CONFIG.proxy.timeoutMs) || 16000);
+
     const callProxyOnce = async (extraSystemNote = "") => {
       const bodyStr = JSON.stringify(buildBody(extraSystemNote));
-      let res;
-      const doFetch = () =>
-        fetch(proxyUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: bodyStr,
-        });
-      try {
-        res = await doFetch();
-        // Cloudflare Worker / 업스트림 일시 502~504 시 1회 자동 재시도
-        if (res.status >= 502 && res.status <= 504) {
-          await new Promise((r) => setTimeout(r, 600));
-          res = await doFetch();
+      let lastError = "network";
+      let retriesUsed = 0;
+
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const attemptController = new AbortController();
+        const attemptTimer = setTimeout(() => attemptController.abort(), perAttemptTimeoutMs);
+        try {
+          const res = await fetch(proxyUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: attemptController.signal,
+            body: bodyStr,
+          });
+          clearTimeout(attemptTimer);
+
+          if (!res.ok) {
+            lastError = `http_${res.status}`;
+            if (RETRYABLE_HTTP.has(res.status) && attempt < maxRetries) {
+              retriesUsed += 1;
+              const waitMs = retryDelays[attempt] ?? retryDelays[retryDelays.length - 1] ?? 900;
+              await new Promise((r) => setTimeout(r, waitMs));
+              continue;
+            }
+            return { ok: false, error: lastError, retriesUsed };
+          }
+
+          const data = await res.json();
+          const rawContent =
+            (data &&
+              (data.answer ||
+                data.content ||
+                (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
+            "";
+          const { cleanText, memPayload } = extractMemoryFromRaw(rawContent);
+          const parsed = tryParseJsonReply(cleanText, directionId);
+          return { ok: true, parsed, memPayload, retriesUsed };
+        } catch (err) {
+          clearTimeout(attemptTimer);
+          const isTimeout = Boolean(err && err.name === "AbortError");
+          lastError = isTimeout ? "timeout" : "network";
+          if (attempt < maxRetries) {
+            retriesUsed += 1;
+            const waitMs = retryDelays[attempt] ?? retryDelays[retryDelays.length - 1] ?? 900;
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+          return { ok: false, error: lastError, retriesUsed };
         }
-      } catch (firstErr) {
-        // 모바일 4G/Wi-Fi 순간 끊김 시 1회 자동 재시도 (AbortError 제외)
-        if (firstErr && firstErr.name === "AbortError") throw firstErr;
-        await new Promise((r) => setTimeout(r, 450));
-        res = await doFetch();
       }
-      if (!res.ok) return { ok: false, error: `http_${res.status}` };
-      const data = await res.json();
-      const rawContent =
-        (data &&
-          (data.answer ||
-            data.content ||
-            (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content))) ||
-        "";
-      const { cleanText, memPayload } = extractMemoryFromRaw(rawContent);
-      const parsed = tryParseJsonReply(cleanText, directionId);
-      return { ok: true, parsed, memPayload };
+      return { ok: false, error: lastError, retriesUsed };
     };
 
     let attemptRes = await callProxyOnce("");
     if (!attemptRes.ok) {
-      return { ok: false, mode: "proxy", error: attemptRes.error };
+      return {
+        ok: false,
+        mode: "proxy",
+        error: attemptRes.error,
+        retriesUsed: attemptRes.retriesUsed || 0,
+      };
     }
 
     // ★ 파싱 실패(심각하게 깨진 JSON) 시 raw JSON 절대 노출 금지 -> 1회 자동 재요청!
@@ -1049,6 +1077,7 @@ export async function requestTeacherReply({
           mode: "proxy-parse-fallback",
           reply: buildSafeParseFallbackReply(directionId),
           memPayload: null,
+          retriesUsed: attemptRes.retriesUsed || 0,
         };
       }
     }
@@ -1058,12 +1087,12 @@ export async function requestTeacherReply({
       mode: "proxy",
       reply: attemptRes.parsed,
       memPayload: attemptRes.memPayload,
+      retriesUsed: attemptRes.retriesUsed || 0,
     };
   } catch (err) {
     const isTimeout = err && err.name === "AbortError";
     return { ok: false, mode: "proxy", error: isTimeout ? "timeout" : "network" };
   } finally {
-    clearTimeout(timeoutId);
     clearTimeout(slowId);
   }
 }
