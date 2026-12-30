@@ -44,6 +44,99 @@ export const DEFAULT_LIPSYNC_CONFIG = {
 const CONSONANT_VISEMES = ["viseme_PP", "viseme_FF", "viseme_CH", "viseme_DD", "viseme_SS"];
 
 // ============================================================================
+// 0. 공용 WebAudio AnalyserNode 싱글톤 (일러스트 + 3D 공용 — createMediaElementSource 1회 보장)
+//    ★ HTMLMediaElement는 브라우저당 createMediaElementSource를 1번만 호출할 수 있으므로
+//      일러스트와 3D가 동일한 AnalyserNode를 공유해 모드 전환 시 InvalidStateError 0% 보장!
+// ============================================================================
+const sharedAudioTap = {
+  audioCtx: null,
+  source: null,
+  analyser: null,
+  data: null,
+  audioEl: null,
+  lastRms: 0,
+  lastSampleTs: 0,
+};
+
+export function resumeSharedAudioContext() {
+  if (sharedAudioTap.audioCtx && sharedAudioTap.audioCtx.state === "suspended") {
+    sharedAudioTap.audioCtx.resume().catch(() => {});
+  }
+}
+
+export function attachSharedAudioElement(audioEl) {
+  if (!audioEl || typeof window === "undefined") return false;
+  if (sharedAudioTap.audioEl === audioEl && sharedAudioTap.analyser) {
+    resumeSharedAudioContext();
+    return true;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  try {
+    if (!sharedAudioTap.audioCtx) sharedAudioTap.audioCtx = new AC();
+    resumeSharedAudioContext();
+    const src = sharedAudioTap.audioCtx.createMediaElementSource(audioEl);
+    const analyser = sharedAudioTap.audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.55;
+    src.connect(analyser);
+    analyser.connect(sharedAudioTap.audioCtx.destination);
+    sharedAudioTap.source = src;
+    sharedAudioTap.analyser = analyser;
+    sharedAudioTap.data = new Uint8Array(analyser.frequencyBinCount);
+    sharedAudioTap.audioEl = audioEl;
+    return true;
+  } catch (_e) {
+    return Boolean(sharedAudioTap.analyser);
+  }
+}
+
+export function isSharedAudioActivelyPlaying() {
+  const el = sharedAudioTap.audioEl;
+  if (!el) return false;
+  if (el.muted || el.paused || el.ended) return false;
+  // 무음 WAV 해제 구간(data:audio/wav)이나 아직 재생 시작 전(currentTime === 0 & readyState < 2) 제외
+  const src = String(el.currentSrc || el.src || "");
+  if (!src || src.startsWith("data:audio/wav")) return false;
+  return el.readyState >= 2 || el.currentTime > 0;
+}
+
+export function sampleSharedAudioRms() {
+  if (!sharedAudioTap.analyser || !sharedAudioTap.data) return null;
+  if (!isSharedAudioActivelyPlaying()) {
+    sharedAudioTap.lastRms = 0;
+    return 0;
+  }
+  const now = performance.now();
+  if (now - sharedAudioTap.lastSampleTs < 8) {
+    return sharedAudioTap.lastRms;
+  }
+  try {
+    sharedAudioTap.analyser.getByteTimeDomainData(sharedAudioTap.data);
+    let sumSq = 0;
+    for (let i = 0; i < sharedAudioTap.data.length; i += 1) {
+      const v = (sharedAudioTap.data[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / sharedAudioTap.data.length);
+    sharedAudioTap.lastRms = Math.min(1, rms * 6.0);
+    sharedAudioTap.lastSampleTs = now;
+    return sharedAudioTap.lastRms;
+  } catch (_e) {
+    return null;
+  }
+}
+
+export function getSharedAudioTapDebug() {
+  return {
+    hasAudioAnalyser: Boolean(sharedAudioTap.analyser),
+    audioCtxState: sharedAudioTap.audioCtx ? sharedAudioTap.audioCtx.state : "none",
+    audioPlaying: isSharedAudioActivelyPlaying(),
+    lastAudioRms: Number(sharedAudioTap.lastRms.toFixed(3)),
+  };
+}
+
+// ============================================================================
 // 1. 공용 립싱크 구동 엔진 (로직 100% 재사용 — 3D 비세임 / 2D 오버레이 모두 이 엔진으로 구동)
 // ============================================================================
 export function createLipsyncDriver(userConfig = {}) {
@@ -56,11 +149,6 @@ export function createLipsyncDriver(userConfig = {}) {
     },
   };
 
-  // 오디오 진폭 분석기 (1순위: WebAudio AnalyserNode 연결 시)
-  let audioCtx = null;
-  let analyser = null;
-  let audioData = null;
-  let attachedAudioEl = null;
   let lastLiveRms = 0;
 
   let time = 0;
@@ -110,47 +198,13 @@ export function createLipsyncDriver(userConfig = {}) {
   };
 
   function attachAudioElement(audioEl) {
-    if (!audioEl || typeof window === "undefined") return false;
-    if (attachedAudioEl === audioEl && analyser) {
-      if (audioCtx && audioCtx.state === "suspended") {
-        audioCtx.resume().catch(() => {});
-      }
-      return true;
-    }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    try {
-      if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-      const src = audioCtx.createMediaElementSource(audioEl);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.65;
-      src.connect(analyser);
-      analyser.connect(audioCtx.destination);
-      audioData = new Uint8Array(analyser.frequencyBinCount);
-      attachedAudioEl = audioEl;
-      return true;
-    } catch (_e) {
-      return false;
-    }
+    return attachSharedAudioElement(audioEl);
   }
 
   function sampleAudioRms() {
-    if (!analyser || !audioData) return null;
-    try {
-      analyser.getByteTimeDomainData(audioData);
-      let sumSq = 0;
-      for (let i = 0; i < audioData.length; i += 1) {
-        const v = (audioData[i] - 128) / 128;
-        sumSq += v * v;
-      }
-      const rms = Math.sqrt(sumSq / audioData.length);
-      lastLiveRms = Math.min(1, rms * 5.6);
-      return lastLiveRms;
-    } catch (_e) {
-      return null;
-    }
+    const val = sampleSharedAudioRms();
+    if (val !== null) lastLiveRms = val;
+    return val;
   }
 
   function pulseBoundary() {
@@ -211,7 +265,7 @@ export function createLipsyncDriver(userConfig = {}) {
     let targetOpen = 0;
     if (cfg.enabled !== false && speaking) {
       const liveRms = sampleAudioRms();
-      const audioPlaying = Boolean(attachedAudioEl && !attachedAudioEl.paused && !attachedAudioEl.ended);
+      const audioPlaying = isSharedAudioActivelyPlaying();
       if (liveRms !== null && (liveRms > 0.015 || audioPlaying)) {
         // 1순위: 실제 Edge-TTS 오디오 WebAudio AnalyserNode 진폭으로 비세임 구동!
         targetOpen = liveRms > 0.015 ? Math.min(1, liveRms + boundaryPulse * 0.25) : 0.04;
@@ -315,7 +369,7 @@ export function createLipsyncDriver(userConfig = {}) {
       expressionsEnabled: cfg.expressionsEnabled !== false,
       syllableHz: cfg.syllableHz,
       visemeStrength: cfg.visemeStrength,
-      hasAudioAnalyser: Boolean(analyser),
+      hasAudioAnalyser: Boolean(sharedAudioTap.analyser),
       lastAudioRms: Number(lastLiveRms.toFixed(3)),
       visemes: {
         viseme_sil: Number(lastFrame.visemes.viseme_sil.toFixed(2)),
@@ -483,5 +537,297 @@ export function createFaceLipsyncOverlay(containerEl, userConfig = {}) {
       mouthState: activeMouthState,
       screenPos: lastScreenPos,
     }),
+  };
+}
+
+// ============================================================================
+// 3. 일러스트 모드 전용 실시간 음량(RMS) 기반 립싱크 컨트롤러
+// ★ 3D와 동일한 공용 WebAudio AnalyserNode(RMS)를 직결해 픽셀 정렬된
+//   teacher_idle.jpg(입 다묾) + teacher_speaking.jpg(입 벌림) 레이어를 60fps로 블렌딩!
+// ★ 타이밍 보장:
+//   - fetch 대기 중(아직 오디오 미재생) -> 입 다묾 (0)
+//   - 오디오 재생 중 -> 실시간 RMS 음량 높으면 열림(1), 낮으면 다묾(0) 자연 반복!
+//   - 오디오 종료(ended/pause/onEnd) -> 즉시 입 다묾 (0) — 끝난 뒤 벌어짐 0%!
+//   - listening 상태 -> teacher_listening.jpg 유지 + 입 레이어 0!
+// ============================================================================
+export function createIllustLipsyncController({
+  baseImgEl,
+  speakImgEl,
+  wideImgEl = null,
+  isBrowserFallbackSpeaking = () => false,
+} = {}) {
+  let active = true;
+  let state = "idle"; // "idle" | "listening" | "thinking" | "speaking"
+  let avatars = {
+    idle: "./assets/teacher_idle.jpg",
+    listening: "./assets/teacher_listening.jpg",
+    speaking: "./assets/teacher_speaking.jpg",
+    speakingWide: "./assets/teacher_speaking_wide.jpg",
+  };
+
+  let rafId = null;
+  let lastTs = 0;
+  let waveTime = 0;
+  let boundaryPulse = 0;
+  let mouthLevel = 0;
+  let mouthStage = 0; // 0(닫힘) | 1(살짝) | 2(반) | 3(열림) | 4(크게)
+  let mouthOpen = false;
+  let lastRms = 0;
+  let usingFallbackWave = false;
+  let openTransitions = 0;
+  let maxRmsSeen = 0;
+  let maxMouthLevelSeen = 0;
+  let maxMouthStageSeen = 0;
+  let boundAudioEl = null;
+
+  function applyBaseImage() {
+    if (baseImgEl) {
+      const targetSrc = state === "listening" ? avatars.listening || avatars.idle : avatars.idle;
+      if (targetSrc && baseImgEl.getAttribute("src") !== targetSrc) {
+        baseImgEl.setAttribute("src", targetSrc);
+      }
+    }
+    if (speakImgEl) {
+      const spSrc = avatars.speaking || avatars.idle;
+      if (spSrc && speakImgEl.getAttribute("src") !== spSrc) {
+        speakImgEl.setAttribute("src", spSrc);
+      }
+    }
+    if (wideImgEl) {
+      const wdSrc = avatars.speakingWide || avatars.speaking || avatars.idle;
+      if (wdSrc && wideImgEl.getAttribute("src") !== wdSrc) {
+        wideImgEl.setAttribute("src", wdSrc);
+      }
+    }
+  }
+
+  function renderMouthDom() {
+    const clamped = Math.max(0, Math.min(1, mouthLevel));
+    // ★ 5단계 입모양(0:닫힘 / 1:살짝 / 2:반 / 3:열림 / 4:크게) 연속 크로스페이드
+    //   0.00~0.52: idle -> speaking (Stage 0 -> 1 -> 2 -> 3)
+    //   0.52~1.00: speaking -> speakingWide (Stage 3 -> 4)
+    const speakOp = clamped <= 0.01 ? 0 : Math.min(1, clamped / 0.52);
+    const wideOp = clamped <= 0.52 ? 0 : Math.min(1, (clamped - 0.52) / 0.48);
+
+    const nextStage =
+      clamped < 0.08 ? 0 : clamped < 0.28 ? 1 : clamped < 0.50 ? 2 : clamped < 0.74 ? 3 : 4;
+    mouthStage = nextStage;
+    if (nextStage > maxMouthStageSeen) maxMouthStageSeen = nextStage;
+
+    const nextOpen = nextStage >= 1;
+    if (nextOpen !== mouthOpen) {
+      if (nextOpen) openTransitions += 1;
+      mouthOpen = nextOpen;
+    }
+    if (speakImgEl) {
+      speakImgEl.style.opacity = speakOp <= 0.01 ? "0" : speakOp.toFixed(3);
+      speakImgEl.dataset.mouthOpen = mouthOpen ? "1" : "0";
+      speakImgEl.dataset.mouthStage = String(mouthStage);
+      speakImgEl.dataset.mouthLevel = clamped.toFixed(2);
+    }
+    if (wideImgEl) {
+      wideImgEl.style.opacity = wideOp <= 0.01 ? "0" : wideOp.toFixed(3);
+      wideImgEl.dataset.mouthStage = String(mouthStage);
+    }
+    if (baseImgEl) {
+      baseImgEl.dataset.mouthOpen = mouthOpen ? "1" : "0";
+      baseImgEl.dataset.mouthStage = String(mouthStage);
+    }
+  }
+
+  function stopLoop() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastTs = 0;
+  }
+
+  function forceCloseMouth() {
+    mouthLevel = 0;
+    boundaryPulse = 0;
+    lastRms = 0;
+    usingFallbackWave = false;
+    renderMouthDom();
+  }
+
+  function tick(now) {
+    rafId = null;
+    if (!active || state !== "speaking") {
+      forceCloseMouth();
+      return;
+    }
+    const dt = lastTs > 0 ? Math.min(0.08, Math.max(0.008, (now - lastTs) / 1000)) : 0.016;
+    lastTs = now;
+    waveTime += dt;
+
+    if (boundaryPulse > 0) {
+      boundaryPulse = Math.max(0, boundaryPulse - dt * 6.5);
+    }
+
+    const audioPlaying = isSharedAudioActivelyPlaying();
+    const browserSpeaking = !audioPlaying && Boolean(isBrowserFallbackSpeaking && isBrowserFallbackSpeaking());
+    let target = 0;
+
+    if (audioPlaying) {
+      usingFallbackWave = false;
+      const rms = sampleSharedAudioRms();
+      const val = rms !== null ? rms : 0;
+      lastRms = val;
+      if (val > maxRmsSeen) maxRmsSeen = val;
+
+      // ★ 노이즈 게이트(0.032) 이상일 때만 입이 열리고, 음절 강약에 맞춰 0~1로 들썩임!
+      const gated = val > 0.032 ? Math.min(1, (val - 0.032) * 3.1) : 0;
+      // RMS가 실제로 존재할 때만 자음 바운더리 펄스 보조
+      target = gated > 0 ? Math.min(1, gated + boundaryPulse * 0.18) : 0;
+    } else if (browserSpeaking) {
+      // 브라우저 SpeechSynthesis 폴백 재생 중일 때만 자연 음절 파형 구동
+      usingFallbackWave = true;
+      lastRms = 0;
+      const s1 = Math.max(0, Math.sin(waveTime * Math.PI * 2 * 3.3));
+      const s2 = 0.5 + 0.5 * Math.sin(waveTime * Math.PI * 2 * 5.9 + 1.1);
+      const gate = Math.sin(waveTime * Math.PI * 2 * 0.72) > -0.62 ? 1 : 0;
+      target = Math.min(1, Math.max(s1 * (0.45 + 0.55 * s2) * gate, boundaryPulse * 0.8));
+    } else {
+      // ★ /tts fetch 대기 중이거나 오디오 종료 직후: 입은 반드시 다물고 대기!
+      usingFallbackWave = false;
+      lastRms = 0;
+      target = 0;
+    }
+
+    const rate = target > mouthLevel ? 26.0 : 18.0;
+    mouthLevel += (target - mouthLevel) * Math.min(1, dt * rate);
+    if (target === 0 && mouthLevel < 0.025) mouthLevel = 0;
+    if (mouthLevel > maxMouthLevelSeen) maxMouthLevelSeen = mouthLevel;
+
+    renderMouthDom();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function ensureLoop() {
+    if (!active || state !== "speaking") return;
+    if (rafId === null && typeof requestAnimationFrame === "function") {
+      lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  const onAudioEndedOrPaused = () => {
+    // ★ 오디오 재생 종료/일시정지 즉시(0ms) 입 다묾! (끝난 뒤 벌어짐 원천 차단)
+    forceCloseMouth();
+  };
+
+  const onAudioPlaying = () => {
+    resumeSharedAudioContext();
+    if (active && state === "speaking") {
+      ensureLoop();
+    }
+  };
+
+  function attachAudioElement(audioEl) {
+    if (!audioEl) return false;
+    const ok = attachSharedAudioElement(audioEl);
+    if (boundAudioEl !== audioEl) {
+      if (boundAudioEl) {
+        boundAudioEl.removeEventListener("ended", onAudioEndedOrPaused);
+        boundAudioEl.removeEventListener("pause", onAudioEndedOrPaused);
+        boundAudioEl.removeEventListener("playing", onAudioPlaying);
+      }
+      boundAudioEl = audioEl;
+      boundAudioEl.addEventListener("ended", onAudioEndedOrPaused);
+      boundAudioEl.addEventListener("pause", onAudioEndedOrPaused);
+      boundAudioEl.addEventListener("playing", onAudioPlaying);
+    }
+    return ok;
+  }
+
+  function setAvatars(nextAvatars = {}) {
+    avatars = {
+      idle: nextAvatars.idle || avatars.idle,
+      listening: nextAvatars.listening || nextAvatars.idle || avatars.listening,
+      speaking: nextAvatars.speaking || nextAvatars.idle || avatars.speaking,
+      speakingWide: nextAvatars.speakingWide || nextAvatars.speaking || avatars.speakingWide,
+    };
+    applyBaseImage();
+  }
+
+  function setState(nextState) {
+    const prev = state;
+    state = nextState || "idle";
+    applyBaseImage();
+    if (state === "speaking" && active) {
+      if (prev !== "speaking") {
+        // 새 발화 시작 시 입은 닫힌 상태에서 시작 -> 실제 오디오 음량이 들어오면 열림!
+        forceCloseMouth();
+      }
+      ensureLoop();
+    } else {
+      stopLoop();
+      forceCloseMouth();
+    }
+  }
+
+  function setActive(isActive) {
+    active = Boolean(isActive);
+    if (!active) {
+      stopLoop();
+      forceCloseMouth();
+    } else {
+      applyBaseImage();
+      if (state === "speaking") ensureLoop();
+    }
+  }
+
+  function pulseBoundary() {
+    if (!active || state !== "speaking") return;
+    boundaryPulse = 1.0;
+  }
+
+  function resetStats() {
+    openTransitions = 0;
+    maxRmsSeen = 0;
+    maxMouthLevelSeen = 0;
+    maxMouthStageSeen = 0;
+  }
+
+  function getDebugInfo() {
+    const tap = getSharedAudioTapDebug();
+    return {
+      illustUsesAmp: true,
+      mouthStagesCount: 5,
+      active,
+      state,
+      hasAudioAnalyser: tap.hasAudioAnalyser,
+      audioCtxState: tap.audioCtxState,
+      audioPlaying: tap.audioPlaying,
+      rms: Number(lastRms.toFixed(3)),
+      mouthLevel: Number(mouthLevel.toFixed(3)),
+      mouthStage,
+      mouthOpen,
+      openTransitions,
+      maxRmsSeen: Number(maxRmsSeen.toFixed(3)),
+      maxMouthLevelSeen: Number(maxMouthLevelSeen.toFixed(3)),
+      maxMouthStageSeen,
+      usingFallbackWave,
+      baseSrc: baseImgEl ? baseImgEl.getAttribute("src") : null,
+      speakSrc: speakImgEl ? speakImgEl.getAttribute("src") : null,
+      wideSrc: wideImgEl ? wideImgEl.getAttribute("src") : null,
+      speakOpacity: speakImgEl ? Number(speakImgEl.style.opacity || 0) : 0,
+      wideOpacity: wideImgEl ? Number(wideImgEl.style.opacity || 0) : 0,
+    };
+  }
+
+  applyBaseImage();
+  forceCloseMouth();
+
+  return {
+    attachAudioElement,
+    setAvatars,
+    setState,
+    setActive,
+    pulseBoundary,
+    forceCloseMouth,
+    resetStats,
+    getDebugInfo,
   };
 }

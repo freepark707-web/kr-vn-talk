@@ -5,8 +5,6 @@
 // ============================================================================
 
 export const APP_CONFIG = {
-  topicsUrl: "./data/topics.json",
-
   // Cloudflare Workers 프록시 설정 (형님의 기존 배포 완료 Worker 자동 연결)
   proxy: {
     url: "https://proud-brook-b962.freepark707.workers.dev/notebook/chat",
@@ -51,6 +49,7 @@ export const APP_CONFIG = {
             listening: "./assets/teacher_listening.jpg",
             thinking: "./assets/teacher_idle.jpg",
             speaking: "./assets/teacher_speaking.jpg",
+            speakingWide: "./assets/teacher_speaking_wide.jpg",
           },
         },
         systemPrompt: [
@@ -101,6 +100,7 @@ export const APP_CONFIG = {
             listening: "./assets/vn_teacher_listening.jpg",
             thinking: "./assets/vn_teacher_idle.jpg",
             speaking: "./assets/vn_teacher_speaking.jpg",
+            speakingWide: "./assets/vn_teacher_speaking_wide.jpg",
           },
         },
         systemPrompt: [
@@ -138,13 +138,23 @@ export const APP_CONFIG = {
         emoji: "🧸",
         labelKo: "유아",
         labelVi: "Bé nhỏ",
-        descKo: "유아(3~6세) · 놀이처럼 아주 짧고 쉽게 · 의성어·이모지·폭풍 칭찬",
-        descVi: "Bé 3~6 tuổi · Rất ngắn, vui như chơi, nhiều lời khen 🧸",
-        ttsRateDelta: -0.06,
+        descKo: "유아(5살) · 2~4단어 아주 쉽게 · 엄마·밥·강아지 놀이 & 폭풍 칭찬",
+        descVi: "Bé 5 tuổi · Siêu ngắn 2~4 từ · Vừa chơi vừa khen thật vui",
+        ttsRateDelta: -0.08,
         systemPromptRule:
-          "[연령대: 유아(3~6세) — 최우선 말투 규칙] 아기와 놀이하듯 아주 아주 짧고 신나게 말하세요! 매 턴 coach에 귀여운 의성어·감탄사(ồ wao, gâu gâu, măm măm, vỗ tay nào!)를 넣고 1~2개의 아주 짧은 문장으로 폭풍 칭찬하세요! 이모지는 절대 단 한 개도 쓰지 마세요! 타겟 한국어는 1~3단어 초단문 딱 하나만!",
+          "[연령대: 유아(5살) — 최우선 절대 규칙]\n" +
+          "1. 무조건 아주 짧게(2~4단어 초단문)! 긴 설명·복잡한 문장·어려운 주제(회사·뉴스·날씨 설명·긴 질문) 100% 금지!\n" +
+          "2. 5살이 아는 가장 기초 일상 단어만 사용: 엄마, 아빠, 밥, 물, 강아지, 고양이, 사과, 빵, 안녕, 좋아, 고마워, 멍멍, 야옹, 냠냠.\n" +
+          "3. 한 번에 딱 '한 가지'만! 타겟 한국어(ko)는 1~3단어 기초 말부터(예: '강아지!', '밥 냠냠!', '엄마 좋아!', '안녕!').\n" +
+          "4. coach(순수 베트남어)도 5살 아기에게 말하듯 아주 짧고 다정하게 1줄만(예: 'Ồ wao! Giỏi quá! Con chó gâu gâu!'). 반복·놀이·의성어·칭찬 듬뿍!\n" +
+          "5. 이모지는 절대 0개(그림문자 금지).",
         systemPromptRuleKoToVi:
-          "[연령대: 유아(3~6세) — 최우선 말투 규칙] 아기와 놀이하듯 아주 아주 짧고 신나게 말하세요! 매 턴 coach에 귀여운 의성어·감탄사(우와, 멍멍, 야옹, 냠냠, 반짝반짝, 짝짝짝!)를 넣고 1~2개의 아주 짧은 문장으로 폭풍 칭찬하세요! 이모지는 절대 단 한 개도 쓰지 마세요! 타겟 베트남어는 1~3단어 초단문 딱 하나만!",
+          "[연령대: 유아(5살) — 최우선 절대 규칙]\n" +
+          "1. 무조건 아주 짧게(2~4단어 초단문)! 긴 설명·복잡한 문장·어려운 주제(회사·뉴스·날씨 설명·긴 질문) 100% 금지!\n" +
+          "2. 5살이 아는 가장 기초 일상 단어만 사용: 엄마(Mẹ), 아빠(Bố), 밥(Cơm), 물(Nước), 강아지(Con chó), 고양이(Con mèo), 사과(Quả táo), 안녕(Xin chào), 좋아(Thích).\n" +
+          "3. 한 번에 딱 '한 가지'만! 타겟 베트남어(vi)는 1~3단어 기초 말부터(예: 'Con chó!', 'Ăn cơm!', 'Yêu mẹ!', 'Xin chào!').\n" +
+          "4. coach(순수 한국어)도 5살 아기에게 말하듯 아주 짧고 다정하게 1줄만(예: '우와! 잘했어! 강아지 멍멍! 좋아?'). 반복·놀이·의성어·칭찬 듬뿍!\n" +
+          "5. 이모지는 절대 0개(그림문자 금지).",
       },
       {
         id: "child",
@@ -249,13 +259,26 @@ export const APP_CONFIG = {
       url: "https://proud-brook-b962.freepark707.workers.dev/tts",
       storageKey: "kr_vn_talk_tts_url_v1",
       timeoutMs: 9500,
+      // ★ 가장 부드럽고 따뜻한 친구 톤 뉴럴 보이스 (Azure MAI-Voice-2.1 softvoice & DragonHD)
       voices: {
-        "ko-KR": "ko-KR-SunHiNeural",
+        "ko-KR": "ko-KR-Haena:MAI-Voice-2.1-Flash",
+        "vi-VN": "vi-VN-HoaiMy:DragonLatestNeural",
+      },
+      fallbackVoices: {
+        "ko-KR": "ko-KR-JiMinNeural",
         "vi-VN": "vi-VN-HoaiMyNeural",
       },
       altVoices: {
-        "ko-KR": "ko-KR-InJoonNeural",
+        "ko-KR": "ko-KR-JiMinNeural",
         "vi-VN": "vi-VN-NamMinhNeural",
+      },
+      styles: {
+        "ko-KR": "softvoice",
+        "vi-VN": "",
+      },
+      prosody: {
+        "ko-KR": { rateOffsetPct: -7, pitch: "-1%", volume: "-4%" },
+        "vi-VN": { rateOffsetPct: -6, pitch: "-2%", volume: "-4%" },
       },
       maxCacheEntries: 48,
     },
@@ -329,6 +352,7 @@ export const APP_CONFIG = {
       listening: "./assets/teacher_listening.jpg",
       thinking: "./assets/teacher_idle.jpg",
       speaking: "./assets/teacher_speaking.jpg",
+      speakingWide: "./assets/teacher_speaking_wide.jpg",
     },
   },
 

@@ -14,16 +14,7 @@
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#245947" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="stylesheet" href="./styles.css?v=22.0.0" />
-  <!-- 3D 선생님 토글 선택 시에만 지연 로드되는 무빌드 Three.js ES Module importmap -->
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
+  <link rel="stylesheet" href="./styles.css?v=24.0.0" />
 </head>
 <body>
   <!-- ================= 0. 카톡·잘로 인앱 브라우저 탈출 배너 (일반 브라우저에선 숨김) ================= -->
@@ -147,9 +138,8 @@
       <!-- 슬롯 A: 선생님 화면 (기본=우상단 PiP · 탭하면 메인으로 스왑 · 카메라 OFF 시 자동 메인) -->
       <div id="teacher-view-slot" class="video-slot teacher-view-slot" role="button" tabindex="0" title="탭해서 선생님 화면 크게 보기 / 전환" aria-label="선생님 화면 메인과 PiP 전환">
         <img id="teacher-avatar" src="./assets/teacher_idle.jpg" alt="Cô Jiyeon · 지연 선생님" class="teacher-avatar" />
-        <!-- 3D 선생님 캔버스 (3D 토글 선택 시에만 활성화 — 기본 숨김) -->
-        <div id="teacher-3d-wrap" class="teacher-3d-wrap hidden" aria-hidden="true"></div>
-        <div id="teacher-3d-loading" class="teacher-3d-loading hidden" role="status">3D 선생님 불러오는 중...</div>
+        <img id="teacher-avatar-speak" src="./assets/teacher_speaking.jpg" alt="" aria-hidden="true" class="teacher-avatar teacher-avatar-speak" />
+        <img id="teacher-avatar-wide" src="./assets/teacher_speaking_wide.jpg" alt="" aria-hidden="true" class="teacher-avatar teacher-avatar-wide" />
         <span class="pip-swap-badge" aria-hidden="true">선생님 ⇄</span>
       </div>
 
@@ -197,12 +187,6 @@
               <span id="state-pill-text">Sẵn sàng · 대기 중</span>
               <span class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             </div>
-          </div>
-
-          <!-- 아바타 토글: [일러스트] ⟷ [3D] (기본 = 일러스트) -->
-          <div id="avatar-mode-toggle" class="avatar-mode-toggle" role="tablist" aria-label="선생님 화면 모드">
-            <button type="button" class="avatar-mode-btn is-active" data-avatar-mode="illust" role="tab" aria-selected="true">일러스트</button>
-            <button type="button" class="avatar-mode-btn" data-avatar-mode="3d" role="tab" aria-selected="false">3D</button>
           </div>
         </div>
       </header>
@@ -372,6 +356,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=22.0.0"></script>
+  <script type="module" src="./src/main.js?v=24.0.0"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@
 //   2) 2순위(자동 폴백): /tts 실패·지연·미배포(404) 시 기존 브라우저 SpeechSynthesis로 무중단 폴백
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=24.0.0";
 
 const IS_IOS =
   typeof navigator !== "undefined" &&
@@ -35,6 +35,11 @@ let voicesCache = [];
 let voicesListenerBound = false;
 let neural404CooldownUntil = 0;
 let lastTtsMeta = { engine: "idle", voice: null, segments: [], fallbackReason: null };
+let playbackPhase = "idle"; // "idle" | "fetching" | "playing-neural" | "playing-browser"
+
+export function getTtsPlaybackPhase() {
+  return playbackPhase;
+}
 
 // LRU 인메모리 MP3 Blob 캐시 (재듣기 0ms 즉시 재생)
 const neuralBlobCache = new Map();
@@ -73,13 +78,28 @@ export function resolveNeuralVoiceForLang(lang = "ko-KR", { alt = false } = {}) 
   const key = isVi ? "vi-VN" : "ko-KR";
   const table = alt ? nCfg.altVoices : nCfg.voices;
   if (table && table[key]) return table[key];
-  return isVi ? "vi-VN-HoaiMyNeural" : "ko-KR-SunHiNeural";
+  return isVi ? "vi-VN-HoaiMy:DragonLatestNeural" : "ko-KR-Haena:MAI-Voice-2.1-Flash";
 }
 
-export function rateToEdgePercent(rateFloat) {
+export function getNeuralVoiceProfile(lang = "ko-KR") {
+  const nCfg = getNeuralCfg();
+  const isVi = String(lang || "").toLowerCase().startsWith("vi");
+  const key = isVi ? "vi-VN" : "ko-KR";
+  const prosody = (nCfg.prosody && nCfg.prosody[key]) || {};
+  return {
+    lang: key,
+    voice: resolveNeuralVoiceForLang(key),
+    style: String((nCfg.styles && nCfg.styles[key]) || ""),
+    rateOffsetPct: Number.isFinite(Number(prosody.rateOffsetPct)) ? Number(prosody.rateOffsetPct) : -6,
+    pitch: String(prosody.pitch || (isVi ? "-2%" : "-1%")),
+    volume: String(prosody.volume || "-4%"),
+  };
+}
+
+export function rateToEdgePercent(rateFloat, offsetPct = 0) {
   const num = Number(rateFloat);
-  if (!Number.isFinite(num) || num <= 0) return "+0%";
-  const pct = Math.max(-35, Math.min(35, Math.round((num - 1.0) * 100)));
+  const basePct = Number.isFinite(num) && num > 0 ? Math.round((num - 1.0) * 100) : 0;
+  const pct = Math.max(-35, Math.min(35, basePct + (Number(offsetPct) || 0)));
   return `${pct >= 0 ? "+" : ""}${pct}%`;
 }
 
@@ -341,9 +361,10 @@ async function fetchNeuralMp3Blob(text, { lang = "ko-KR", rate = 1.0, myToken } 
   const clean = sanitizeTextForTts(text);
   if (!clean) return { ok: false, reason: "empty_text" };
 
-  const voice = resolveNeuralVoiceForLang(lang);
-  const edgeRate = rateToEdgePercent(rate);
-  const cacheKey = `${voice}|${edgeRate}|${clean}`;
+  const profile = getNeuralVoiceProfile(lang);
+  const voice = profile.voice;
+  const edgeRate = rateToEdgePercent(rate, profile.rateOffsetPct);
+  const cacheKey = `${voice}|${profile.style}|${edgeRate}|${profile.pitch}|${profile.volume}|${clean}`;
   if (neuralBlobCache.has(cacheKey)) {
     return { ok: true, blob: neuralBlobCache.get(cacheKey), voice, cached: true };
   }
@@ -360,10 +381,12 @@ async function fetchNeuralMp3Blob(text, { lang = "ko-KR", rate = 1.0, myToken } 
       signal: ctrl.signal,
       body: JSON.stringify({
         text: clean,
-        lang,
+        lang: profile.lang,
         voice,
+        style: profile.style,
         rate: edgeRate,
-        pitch: "+0Hz",
+        pitch: profile.pitch,
+        volume: profile.volume,
       }),
     });
     clearTimeout(timer);
@@ -421,10 +444,16 @@ function playMp3BlobOnSharedAudio(blob, myToken, onBoundary) {
     const done = (ok, reason = null) => {
       if (settled) return;
       settled = true;
+      playbackPhase = "idle";
       clearTimeout(safetyTimer);
       if (boundaryTimer) clearInterval(boundaryTimer);
       el.onended = null;
       el.onerror = null;
+      try {
+        if (!el.paused) el.pause();
+      } catch (_e) {
+        /* ignore */
+      }
       if (pendingDone === done) pendingDone = null;
       cleanupUrl();
       resolve({ ok, reason });
@@ -441,6 +470,7 @@ function playMp3BlobOnSharedAudio(blob, myToken, onBoundary) {
       el.volume = Number(APP_CONFIG.tts.volume ?? 1.0);
       el.playbackRate = 1.0;
       el.src = activeAudioUrl;
+      playbackPhase = "playing-neural";
 
       el.onended = () => done(true, "ended");
       el.onerror = () => done(false, "audio_decode_error");
@@ -614,6 +644,7 @@ export function splitTtsChunks(text, maxLen = APP_CONFIG.tts.maxChunkLen || 900)
 
 export function stopSpeech() {
   speakToken += 1;
+  playbackPhase = "idle";
   activeFetchControllers.forEach((ctrl) => {
     try {
       ctrl.abort();
@@ -684,6 +715,7 @@ function speakSingleBrowserChunk(
     const done = (ok = true, voiceName = null) => {
       if (settled) return;
       settled = true;
+      playbackPhase = "idle";
       clearTimeout(timer);
       if (pendingDone === done) pendingDone = null;
       resolve({ ok, voiceName, skipped: false });
@@ -753,6 +785,7 @@ function speakSingleBrowserChunk(
         if (window.speechSynthesis.paused) {
           window.speechSynthesis.resume();
         }
+        playbackPhase = "playing-browser";
         window.speechSynthesis.speak(utter);
       } catch (_e) {
         done(false, chosenVoiceName);
@@ -794,6 +827,7 @@ export async function speakText(
 
   // 1순위: Microsoft Edge 무료 뉴럴 TTS (단일 MP3 통째 재생)
   if (getActiveNeuralTtsUrl() && Date.now() >= neural404CooldownUntil) {
+    playbackPhase = "fetching";
     const neuralRes = await fetchNeuralMp3Blob(sanitized, { lang, rate: effRate, myToken });
     if (myToken !== speakToken) {
       return { ok: false, engine: "canceled", fallbackVoice: false, spokenChunks: [] };
@@ -1038,6 +1072,7 @@ export async function speakMixedSegments(
       onSegmentStart(seg, i);
     }
 
+    if (tryNeural) playbackPhase = "fetching";
     const neuralRes = tryNeural
       ? await prefetchSlots[i]
       : { ok: false, reason: "neural_skipped" };

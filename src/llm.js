@@ -4,16 +4,16 @@
 // ★ 베→한(vi_to_ko) / 한→베(ko_to_vi) 양방향 JSON 응답 정규화 + <<MEM>> 완전 제거.
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
-import { romanizeKorean } from "./romanize.js?v=22.0.0";
-import { viPhraseToHanoiHangul } from "./viet_tone.js?v=22.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=22.0.0";
-import { stripAllEmojis } from "./tts.js?v=22.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=24.0.0";
+import { romanizeKorean } from "./romanize.js?v=24.0.0";
+import { viPhraseToHanoiHangul } from "./viet_tone.js?v=24.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=24.0.0";
+import { stripAllEmojis } from "./tts.js?v=24.0.0";
 import {
   buildMemoryPromptBlock,
   extractMemoryFromRaw,
   stripMemoryTags,
-} from "./memory.js?v=22.0.0";
+} from "./memory.js?v=24.0.0";
 
 export function getActiveProxyUrl() {
   try {
@@ -830,7 +830,9 @@ export async function requestTeacherReply({
     ];
     if (ageGroup && ageGroup.id === "toddler") {
       inlineTurnNotes.push(
-        "연령=유아(3~6세 놀이 말투: coach에 '우와, 멍멍, 반짝반짝, 짝짝짝!' 같은 귀여운 의성어 + 아주 짧은 1~2문장 폭풍 칭찬, 이모지 0개!)"
+        directionId === "ko_to_vi"
+          ? "연령=유아(5살! 절대 2~4단어 초단문만! 기초 단어 엄마·아빠·밥·강아지·고양이·사과·안녕·좋아 중심, 복잡한 주제·긴 문장 금지, 한 번에 딱 한 가지만! coach는 순수 한국어 1줄 의성어·반복·폭풍 칭찬 예:'우와! 잘했어! 강아지 멍멍! 좋아?', vi는 1~3단어 기초 말만, 이모지 0개!)"
+          : "연령=유아(5살! 절대 2~4단어 초단문만! 기초 단어 엄마·아빠·밥·강아지·고양이·사과·안녕·좋아 중심, 복잡한 주제·긴 문장 금지, 한 번에 딱 한 가지만! coach는 순수 베트남어 1줄 의성어·반복·폭풍 칭찬 예:'Ồ wao! Giỏi quá! Con chó gâu gâu!', ko는 1~3단어 기초 말만, 이모지 0개!)"
       );
     } else if (ageGroup && ageGroup.id === "child") {
       inlineTurnNotes.push("연령=어린이(7~12세 밝은 단짝 말투: 재미있는 의성어 + 쉬운 짧은 문장, 이모지 0개)");

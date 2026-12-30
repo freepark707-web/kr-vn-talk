@@ -5,11 +5,12 @@
 // ★ 음성 녹음/저장/전송 0% (실시간 인식만)
 // ============================================================================
 
-import { APP_CONFIG } from "../config/app_config.js?v=22.0.0";
+import { APP_CONFIG } from "../config/app_config.js?v=24.0.0";
 import {
   bindFirstGestureUnlock,
   getLastTtsMeta,
   getTtsAudioElement,
+  getTtsPlaybackPhase,
   hasVoiceForLang,
   isTtsSupported,
   primeTtsInGesture,
@@ -17,7 +18,11 @@ import {
   speakText,
   stopSpeech,
   stripAllEmojis,
-} from "./tts.js?v=22.0.0";
+} from "./tts.js?v=24.0.0";
+import {
+  createIllustLipsyncController,
+  resumeSharedAudioContext,
+} from "./lipsync_overlay.js?v=24.0.0";
 import {
   createKoreanRecognizer,
   detectBrowserEnv,
@@ -29,25 +34,25 @@ import {
   isSttSupported,
   requestMicPermissionOnly,
   shouldUseWhisperStt,
-} from "./stt.js?v=22.0.0";
+} from "./stt.js?v=24.0.0";
 import {
   assessLearnerUtterance,
   getActiveProxyUrl,
   requestTeacherReply,
   saveProxyUrl,
-} from "./llm.js?v=22.0.0";
-import { romanizeKorean } from "./romanize.js?v=22.0.0";
-import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=22.0.0";
-import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=22.0.0";
+} from "./llm.js?v=24.0.0";
+import { romanizeKorean } from "./romanize.js?v=24.0.0";
+import { analyzeViSentence, viPhraseToHanoiHangul } from "./viet_tone.js?v=24.0.0";
+import { attachKoParticle, fixKoreanParticles } from "./ko_grammar.js?v=24.0.0";
 import {
   buildOpeningWithMemory,
   clearMemoryProfile,
   loadMemoryProfile,
   recordTopicVisit,
   recordTurnMemory,
-} from "./memory.js?v=22.0.0";
-import { initInAppEscape } from "./inapp_escape.js?v=22.0.0";
-import { createSelfCameraPip } from "./camera_pip.js?v=22.0.0";
+} from "./memory.js?v=24.0.0";
+import { initInAppEscape } from "./inapp_escape.js?v=24.0.0";
+import { createSelfCameraPip } from "./camera_pip.js?v=24.0.0";
 
 const $ = (id) => document.getElementById(id);
 
@@ -80,7 +85,7 @@ const appState = {
   lastTtsEndAt: 0,
   pendingMicStartTimer: null,
   consecutiveSttFails: 0,
-  avatarMode: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.defaultMode) || "illust",
+  avatarMode: "illust", // ★ 일러스트(지연/린) 단일 확정 (5단계 음량 기반 립싱크)
   preferredMainView: (APP_CONFIG.cameraPip && APP_CONFIG.cameraPip.defaultMainView) || "self",
   mainView: "teacher", // "self" (내 카메라 메인·선생님 PiP) | "teacher" (선생님 메인·내 PiP)
   expectedTurnLang: "target", // "target" (가볍게 따라 말하기) | "native" (질문/자유 수다)
@@ -191,8 +196,19 @@ function renderSttLangPill() {
 }
 
 let recognizer = null;
-let teacher3d = null;
+let illustLipsync = null;
 let selfCam = null;
+
+function ensureSharedTtsAudioAttached() {
+  const audioEl = getTtsAudioElement();
+  if (!audioEl) return false;
+  let ok = false;
+  if (illustLipsync && typeof illustLipsync.attachAudioElement === "function") {
+    ok = illustLipsync.attachAudioElement(audioEl) || ok;
+  }
+  resumeSharedAudioContext();
+  return ok;
+}
 
 function getDirectionConfig(dirId = appState.directionId) {
   const map = APP_CONFIG.directions.items;
@@ -227,8 +243,35 @@ function saveAgeId(ageId) {
 }
 
 function getUnifiedFreeTopic() {
-  const found = (appState.topics || []).find((t) => t && (t.id === "free" || t.featured));
-  if (found) return found;
+  if (appState.activeAgeId === "toddler") {
+    return {
+      id: "free",
+      emoji: "🧸",
+      category_ko: "유아 놀이",
+      category_vi: "Chơi cùng bé",
+      contextKo: "5살 유아와 엄마·밥·강아지·안녕·좋아 같은 기초 2~4단어 놀이 수다",
+      opening: {
+        ko: "안녕! 강아지!",
+        roman: "an-nyeong! gang-a-ji!",
+        vi: "Chào! Con chó!",
+      },
+      opening_ko_to_vi: {
+        vi: "Xin chào! Con chó!",
+        vi_pron_ko: "신 짜오! 꼰 쪼!",
+        ko: "안녕! 강아지!",
+      },
+      starterHints: [
+        { ko: "강아지!", vi: "Con chó!" },
+        { ko: "엄마 좋아!", vi: "Yêu mẹ!" },
+        { ko: "밥 냠냠!", vi: "Ăn cơm!" },
+      ],
+      starterHints_ko_to_vi: [
+        { vi: "Con chó!", ko: "강아지! (멍멍)" },
+        { vi: "Ăn cơm!", ko: "밥 냠냠!" },
+        { vi: "Yêu mẹ!", ko: "엄마 좋아!" },
+      ],
+    };
+  }
   return {
     id: "free",
     emoji: "💬",
@@ -396,12 +439,15 @@ function setTeacherState(nextState) {
     selfPip.dataset.active = isListening ? "1" : "0";
     if (!isListening) selfPip.style.setProperty("--pip-lvl", "0");
   }
-  if (img) {
-    const src = dirCfg.teacher.avatars[nextState] || dirCfg.teacher.avatars.idle;
+  if (illustLipsync) {
+    illustLipsync.setAvatars(dirCfg.teacher.avatars);
+    illustLipsync.setState(nextState);
+  } else if (img) {
+    const src =
+      nextState === "listening"
+        ? dirCfg.teacher.avatars.listening || dirCfg.teacher.avatars.idle
+        : dirCfg.teacher.avatars.idle;
     if (img.getAttribute("src") !== src) img.setAttribute("src", src);
-  }
-  if (teacher3d) {
-    teacher3d.setState(nextState);
   }
   if (pill && pillText) {
     pill.dataset.state = nextState;
@@ -876,6 +922,10 @@ function applyDirection(dirId) {
   applyLevel(loadSavedLevelId(dirId), false);
   renderSpeedUi();
   updateReviewBadge();
+  if (illustLipsync) {
+    illustLipsync.setAvatars(getDirectionConfig().teacher.avatars);
+    illustLipsync.forceCloseMouth();
+  }
   renderDirectionUi();
 }
 
@@ -1261,22 +1311,20 @@ async function speakTeacherReply(msg, slow = false, { autoArmAfter = false } = {
           { lang: dirCfg.targetLang, text: targetText, role: "target" },
         ].filter((s) => s.text);
 
-  if (teacher3d && typeof teacher3d.attachAudioElement === "function") {
-    const audioEl = getTtsAudioElement();
-    if (audioEl) teacher3d.attachAudioElement(audioEl);
-  }
+  ensureSharedTtsAudioAttached();
   const result = await speakMixedSegments(segments, {
     slow: false,
     baseRate: getEffectiveTtsRate(),
     explicitRate: appState.activeSpeedId !== "auto",
     onStart: () => setTeacherState("speaking"),
     onBoundary: () => {
-      if (teacher3d && typeof teacher3d.pulseSpeechBoundary === "function") {
-        teacher3d.pulseSpeechBoundary();
+      if (illustLipsync && typeof illustLipsync.pulseBoundary === "function") {
+        illustLipsync.pulseBoundary();
       }
     },
     onEnd: (completedOk) => {
       appState.lastTtsEndAt = Date.now();
+      if (illustLipsync) illustLipsync.forceCloseMouth();
       if (appState.teacherState === "speaking") setTeacherState("idle");
       if (autoArmAfter && completedOk !== false) {
         scheduleAutoListenIfReady();
@@ -1314,10 +1362,7 @@ async function speakTeacherText(text, slow = false, { autoArmAfter = false } = {
   if (recognizer && typeof recognizer.pauseSession === "function") {
     recognizer.pauseSession();
   }
-  if (teacher3d && typeof teacher3d.attachAudioElement === "function") {
-    const audioEl = getTtsAudioElement();
-    if (audioEl) teacher3d.attachAudioElement(audioEl);
-  }
+  ensureSharedTtsAudioAttached();
   const dirCfg = getDirectionConfig();
   const result = await speakText(text, {
     lang: dirCfg.targetLang,
@@ -1326,12 +1371,13 @@ async function speakTeacherText(text, slow = false, { autoArmAfter = false } = {
     explicitRate: appState.activeSpeedId !== "auto",
     onStart: () => setTeacherState("speaking"),
     onBoundary: () => {
-      if (teacher3d && typeof teacher3d.pulseSpeechBoundary === "function") {
-        teacher3d.pulseSpeechBoundary();
+      if (illustLipsync && typeof illustLipsync.pulseBoundary === "function") {
+        illustLipsync.pulseBoundary();
       }
     },
     onEnd: (completedOk) => {
       appState.lastTtsEndAt = Date.now();
+      if (illustLipsync) illustLipsync.forceCloseMouth();
       if (appState.teacherState === "speaking") setTeacherState("idle");
       if (autoArmAfter && completedOk !== false) {
         scheduleAutoListenIfReady();
@@ -1370,75 +1416,6 @@ function stopCallTimer() {
   if (appState.callTimerId) {
     clearInterval(appState.callTimerId);
     appState.callTimerId = null;
-  }
-}
-
-function renderAvatarModeToggle() {
-  document.querySelectorAll(".avatar-mode-btn").forEach((btn) => {
-    const active = btn.dataset.avatarMode === appState.avatarMode;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-selected", String(active));
-  });
-}
-
-async function setAvatarMode(nextMode) {
-  const mode = nextMode === "3d" ? "3d" : "illust";
-  appState.avatarMode = mode;
-  renderAvatarModeToggle();
-
-  const wrap = $("teacher-3d-wrap");
-  const loading = $("teacher-3d-loading");
-  const img = $("teacher-avatar");
-
-  if (mode === "illust") {
-    if (teacher3d) teacher3d.stop();
-    if (loading) loading.classList.add("hidden");
-    if (wrap) {
-      wrap.classList.add("hidden");
-      wrap.setAttribute("aria-hidden", "true");
-    }
-    if (img) img.classList.remove("hidden");
-    return;
-  }
-
-  // 3D 모드 선택 시에만 Three.js + CC0 GLB 지연 로드 (성능 절약)
-  if (loading) loading.classList.remove("hidden");
-  try {
-    if (!teacher3d) {
-      const mod = await import("./teacher_3d.js?v=22.0.0");
-      teacher3d = mod.createTeacher3DController(wrap);
-    }
-    teacher3d.setDirection(appState.directionId);
-    teacher3d.setState(appState.teacherState);
-    if (wrap) {
-      wrap.classList.remove("hidden");
-      wrap.setAttribute("aria-hidden", "false");
-    }
-    await teacher3d.start();
-    // ★ Edge-TTS <audio> 요소를 3D 립싱크 WebAudio AnalyserNode에 직결!
-    if (typeof teacher3d.attachAudioElement === "function") {
-      const audioEl = getTtsAudioElement();
-      if (audioEl) teacher3d.attachAudioElement(audioEl);
-    }
-    // 로딩 도중 사용자가 다시 일러스트로 되돌린 경우 즉시 중단
-    if (appState.avatarMode !== "3d") {
-      teacher3d.stop();
-      if (wrap) wrap.classList.add("hidden");
-      return;
-    }
-    if (img) img.classList.add("hidden");
-  } catch (_err) {
-    appState.avatarMode = "illust";
-    renderAvatarModeToggle();
-    if (wrap) wrap.classList.add("hidden");
-    if (img) img.classList.remove("hidden");
-    showNotice(
-      "Không tải được chế độ 3D, giữ nguyên hình minh họa.",
-      "3D 선생님을 불러오지 못해 일러스트 모드로 유지합니다.",
-      "warn"
-    );
-  } finally {
-    if (loading) loading.classList.add("hidden");
   }
 }
 
@@ -1493,6 +1470,10 @@ function startCall(topic) {
   }
   const curAge = getAgeConfig();
   $("call-topic-pill").textContent = `${curAge ? curAge.emoji : "💬"} ${curAge ? curAge.labelKo : ""} · 자유 수다`;
+  if (illustLipsync) {
+    illustLipsync.setAvatars(getDirectionConfig().teacher.avatars);
+    illustLipsync.forceCloseMouth();
+  }
   renderDirectionUi();
   updateProxyBadge();
   renderAutoListenUi();
@@ -1503,7 +1484,8 @@ function startCall(topic) {
   const buildHealingOpeningMsg = () => {
     const isKoToVi = appState.directionId === "ko_to_vi";
     const age = getAgeConfig();
-    const isYoung = age && (age.id === "toddler" || age.id === "child");
+    const isToddler = age && age.id === "toddler";
+    const isChild = age && age.id === "child";
     const nativeBcp = getNativeLangBcp47();
     const targetBcp = getDirectionConfig().targetLang;
     const opening = buildOpeningWithMemory(topic, appState.memoryProfile, appState.directionId);
@@ -1512,7 +1494,19 @@ function startCall(topic) {
     let pronText = opening.pron;
     let transText = opening.translation;
 
-    if (isYoung) {
+    if (isToddler) {
+      if (isKoToVi) {
+        coachText = "안녕! 멍멍, 같이 놀자!";
+        targetText = "Con chó!";
+        pronText = viPhraseToHanoiHangul(targetText);
+        transText = "강아지!";
+      } else {
+        coachText = "Chào bé! Chơi nhé, gâu gâu!";
+        targetText = "강아지!";
+        pronText = romanizeKorean(targetText);
+        transText = "Con chó!";
+      }
+    } else if (isChild) {
       if (isKoToVi) {
         coachText = "우와, 반가워요! 우리 놀이처럼 신나게 수다 떨어 볼까요? 궁금한 말이 있으면 언제든 이거 뭐예요 하고 물어봐요!";
         targetText = "Xin chào!";
@@ -1562,11 +1556,10 @@ function startCall(topic) {
     }
   };
 
-  renderAvatarModeToggle();
-  if (appState.avatarMode === "3d") {
-    setAvatarMode("3d");
-  } else if (teacher3d) {
-    teacher3d.stop();
+  if (illustLipsync) {
+    illustLipsync.setAvatars(getDirectionConfig().teacher.avatars);
+    illustLipsync.setActive(true);
+    illustLipsync.resetStats();
   }
 
   const iosSafariWhisper = Boolean(isIosSafari() && recognizer && recognizer.engine === "whisper");
@@ -1648,7 +1641,7 @@ function endCall() {
     if (typeof recognizer.releaseSession === "function") recognizer.releaseSession();
     else recognizer.abort();
   }
-  if (teacher3d) teacher3d.stop();
+  if (illustLipsync) illustLipsync.forceCloseMouth();
   if (selfCam) selfCam.stop();
   syncVideoViewLayout();
   stopCallTimer();
@@ -1761,9 +1754,6 @@ async function handleUserUtterance(spokenText) {
   };
   appState.messages.push(teacherMsg);
   renderLatestTeacherCard(teacherMsg);
-  if (teacher3d && typeof teacher3d.setExpression === "function") {
-    teacher3d.setExpression(res.reply.correction ? "encourage" : "happy");
-  }
   setTeacherState("idle");
 
   if (APP_CONFIG.ui.autoSpeakReply) {
@@ -1985,12 +1975,8 @@ function bindEvents() {
     btn.addEventListener("click", () => applyDirection(btn.dataset.dir));
   });
 
-  document.querySelectorAll(".avatar-mode-btn").forEach((btn) => {
-    btn.addEventListener("click", () => setAvatarMode(btn.dataset.avatarMode));
-  });
-
   window.__krVnTalk3dDebug = () => ({
-    avatarMode: appState.avatarMode,
+    avatarMode: "illust",
     teacherState: appState.teacherState,
     directionId: appState.directionId,
     activeAgeId: appState.activeAgeId,
@@ -2001,19 +1987,18 @@ function bindEvents() {
     expectedTurnLang: appState.expectedTurnLang,
     lastSpokenSegments: appState.lastSpokenSegments,
     lastTtsMeta: getLastTtsMeta(),
-    avatarLicense: (APP_CONFIG.teacher3d && APP_CONFIG.teacher3d.avatarLicense) || "",
+    ttsPhase: getTtsPlaybackPhase(),
+    illustLipsync: illustLipsync ? illustLipsync.getDebugInfo() : null,
     browserEnv: detectBrowserEnv(),
     autoListenEnabled: appState.autoListenEnabled,
     mainView: appState.mainView,
     preferredMainView: appState.preferredMainView,
     cameraPip: selfCam ? selfCam.getStatus() : null,
-    three: teacher3d ? teacher3d.getDebugInfo() : null,
   });
 
   window.__krVnTalk3dCtrl = {
     setState: (st) => setTeacherState(st),
-    setExpression: (expr, ms) => teacher3d && teacher3d.setExpression && teacher3d.setExpression(expr, ms),
-    pulseBoundary: () => teacher3d && teacher3d.pulseSpeechBoundary && teacher3d.pulseSpeechBoundary(),
+    pulseBoundary: () => illustLipsync && illustLipsync.pulseBoundary && illustLipsync.pulseBoundary(),
     swapView: () => swapMainAndPip(),
   };
 
@@ -2066,6 +2051,8 @@ function bindEvents() {
 
   if ($("btn-start-call")) {
     $("btn-start-call").addEventListener("click", () => {
+      primeTtsInGesture();
+      ensureSharedTtsAudioAttached();
       startCall(getUnifiedFreeTopic());
     });
   }
@@ -2361,6 +2348,13 @@ async function init() {
   initInAppEscape();
   bindFirstGestureUnlock();
   preloadAvatars();
+  illustLipsync = createIllustLipsyncController({
+    baseImgEl: $("teacher-avatar"),
+    speakImgEl: $("teacher-avatar-speak"),
+    wideImgEl: $("teacher-avatar-wide"),
+    isBrowserFallbackSpeaking: () => getTtsPlaybackPhase() === "playing-browser",
+  });
+  illustLipsync.setActive(true);
   buildAgeControls();
   appState.activeAgeId = loadSavedAgeId();
   buildLevelControls();
@@ -2380,15 +2374,7 @@ async function init() {
   renderAutoListenUi();
   bindEvents();
 
-  try {
-    const res = await fetch(APP_CONFIG.topicsUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    appState.topics = Array.isArray(data.topics) ? data.topics : [];
-  } catch (_e) {
-    appState.topics = [];
-  }
-
+  appState.topics = [getUnifiedFreeTopic()];
   applyDirection(loadSavedDirectionId());
   updateProxyBadge();
 }
